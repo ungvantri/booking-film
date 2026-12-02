@@ -179,6 +179,11 @@ erDiagram
 
 ## 📡 TẬP LỆNH RESTFUL API
 
+> **📘 Tài liệu API tập trung (Swagger UI & OpenAPI 3.0.3):**
+> - **Swagger UI:** `http://localhost:8080/swagger-ui/index.html`
+> - **File đặc tả tập trung:** [`src/main/resources/static/openapi.yaml`](src/main/resources/static/openapi.yaml) (phục vụ tại `http://localhost:8080/openapi.yaml`)
+> - Để thử nghiệm các API yêu cầu xác thực trên Swagger UI, gọi `POST /api/auth/login` lấy `accessToken`, nhấn **Authorize** và dán token vào `bearerAuth`.
+
 Tất cả các API đều tuân thủ chuẩn phản hồi thống nhất:
 ```json
 {

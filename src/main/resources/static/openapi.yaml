@@ -1,0 +1,2440 @@
+openapi: 3.0.3
+info:
+  title: CineBook API - Hệ Thống Đặt Vé Xem Phim
+  version: 1.0.0
+  description: |
+    Tài liệu RESTful API tập trung (OpenAPI 3.0.3) cho hệ thống đặt vé xem phim trực tuyến **CineBook**.
+
+    ### Kiến trúc & Điểm nổi bật:
+    - **Xác thực & Phân quyền (JWT RBAC):** Stateless OAuth2 Resource Server ký HMAC-SHA512 với 3 vai trò `CUSTOMER`, `STAFF`, `ADMIN`.
+    - **Khóa ghế phân tán (Redis `SETNX`):** Giữ ghế nguyên tử trong 15 phút (`900s`), tự rollback khi tranh chấp và tự động chuyển `EXPIRED` khi hết hạn.
+    - **Đồng bộ ghế thời gian thực:** WebSocket / STOMP endpoint `/ws`, subscribe topic `/topic/showtimes/{showtimeId}/seats`.
+    - **Thanh toán VNPay Sandbox:** Ký chữ ký `HMAC-SHA512`, xử lý Callback/IPN theo cơ chế Idempotent, hỗ trợ hoàn tiền (`ADMIN`).
+    - **Rate Limiting (Bucket4j):** `/api/auth/**` giới hạn `15 req/phút/IP`, các endpoint còn lại `60 req/phút/IP` (trả mã `429` kèm header `Retry-After`).
+
+    ### Hướng dẫn thử nghiệm API có bảo mật trên Swagger UI:
+    1. Gọi `POST /api/auth/login` để lấy `data.accessToken`.
+    2. Nhấn nút **Authorize** ở góc trên bên phải và dán chuỗi token vào `bearerAuth` (không cần tiền tố `Bearer `).
+  contact:
+    name: CineBook Backend Team
+    url: https://github.com/ungvantri/booking-film
+  license:
+    name: MIT License
+    url: https://opensource.org/licenses/MIT
+
+servers:
+  - url: http://localhost:8080
+    description: Local Development Server
+  - url: /
+    description: Current Server
+
+tags:
+  - name: 1. Authentication
+    description: Đăng ký, đăng nhập và cấp lại Access Token (Rate Limit 15 req/phút/IP)
+  - name: 2. Users
+    description: Quản lý hồ sơ cá nhân và phân quyền người dùng
+  - name: 3. Genres
+    description: Danh mục thể loại phim
+  - name: 4. Movies
+    description: Tra cứu phim, lịch chiếu theo phim và quản lý poster Cloudinary
+  - name: 5. Cinemas
+    description: Quản lý cụm rạp theo khu vực
+  - name: 6. Rooms
+    description: Quản lý phòng chiếu và tự động sinh sơ đồ ghế
+  - name: 7. Seats
+    description: Cấu hình ghế phòng chiếu và phát sự kiện giữ ghế Realtime WebSocket
+  - name: 8. Showtimes
+    description: Tra cứu suất chiếu và sơ đồ ghế theo suất chiếu
+  - name: 9. Promotions
+    description: Quản lý và áp dụng mã khuyến mãi
+  - name: 10. Bookings
+    description: Đặt giữ ghế phân tán 15 phút, tra cứu và hủy đơn đặt vé
+  - name: 11. Payments
+    description: Khởi tạo thanh toán VNPay, xử lý Callback/IPN lũy đẳng và hoàn tiền
+
+paths:
+  # ==================== 1. AUTHENTICATION ====================
+  /api/auth/register:
+    post:
+      tags: [1. Authentication]
+      summary: Đăng ký tài khoản khách hàng
+      description: Công khai. Tạo tài khoản mới với vai trò mặc định `CUSTOMER`. Email và số điện thoại phải là duy nhất.
+      operationId: register
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '200':
+          description: Đăng ký tài khoản thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseUser'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /api/auth/login:
+    post:
+      tags: [1. Authentication]
+      summary: Đăng nhập hệ thống
+      description: Công khai. Xác thực bằng email và mật khẩu, trả về `accessToken` (30 phút), `refreshToken` (30 ngày) và thông tin user.
+      operationId: login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Đăng nhập thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseLogin'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /api/auth/refresh:
+    post:
+      tags: [1. Authentication]
+      summary: Làm mới Access Token
+      description: Công khai. Sử dụng `refreshToken` hợp lệ để cấp lại `accessToken` mới.
+      operationId: refreshToken
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefreshTokenRequest'
+      responses:
+        '200':
+          description: Cấp lại access token thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseLogin'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  # ==================== 2. USERS ====================
+  /api/users/me:
+    get:
+      tags: [2. Users]
+      summary: Lấy thông tin cá nhân
+      description: Yêu cầu đăng nhập (`CUSTOMER`, `STAFF`, `ADMIN`).
+      operationId: getMyProfile
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseUser'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    put:
+      tags: [2. Users]
+      summary: Cập nhật thông tin cá nhân
+      description: Yêu cầu đăng nhập. Cập nhật họ tên, số điện thoại, avatarUrl, ngày sinh.
+      operationId: updateMyProfile
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateProfileRequest'
+      responses:
+        '200':
+          description: Cập nhật thông tin người dùng thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseUser'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/users/me/change-password:
+    put:
+      tags: [2. Users]
+      summary: Đổi mật khẩu tài khoản
+      description: Yêu cầu đăng nhập. Xác minh mật khẩu cũ trước khi cập nhật mật khẩu mới.
+      operationId: changePassword
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+      responses:
+        '200':
+          description: Đổi mật khẩu thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseVoid'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/users:
+    get:
+      tags: [2. Users]
+      summary: '[ADMIN] Danh sách người dùng (tìm kiếm & phân trang)'
+      description: Yêu cầu quyền `ADMIN`. Lọc theo từ khóa (`fullName`, `email`, `phoneNumber`) và vai trò `role`.
+      operationId: getAllUsers
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: search
+          in: query
+          description: Từ khóa tìm kiếm
+          schema:
+            type: string
+        - name: role
+          in: query
+          description: Lọc theo vai trò
+          schema:
+            $ref: '#/components/schemas/Role'
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/SizeParam'
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponsePageUser'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/users/{id}:
+    get:
+      tags: [2. Users]
+      summary: '[ADMIN] Chi tiết người dùng theo ID'
+      description: Yêu cầu quyền `ADMIN`.
+      operationId: getUserById
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPathParam'
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseUser'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/users/{id}/status:
+    put:
+      tags: [2. Users]
+      summary: '[ADMIN] Khóa / Mở khóa tài khoản người dùng'
+      description: Yêu cầu quyền `ADMIN`.
+      operationId: updateUserStatus
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPathParam'
+        - name: isActive
+          in: query
+          required: true
+          description: '`true` = kích hoạt, `false` = khóa tài khoản'
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: Cập nhật trạng thái thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseVoid'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/users/{id}/role:
+    put:
+      tags: [2. Users]
+      summary: '[ADMIN] Cập nhật vai trò người dùng'
+      description: Yêu cầu quyền `ADMIN`.
+      operationId: updateUserRole
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPathParam'
+        - name: role
+          in: query
+          required: true
+          description: Vai trò mới của người dùng
+          schema:
+            $ref: '#/components/schemas/Role'
+      responses:
+        '200':
+          description: Cập nhật role thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseVoid'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ==================== 3. GENRES ====================
+  /api/genres:
+    get:
+      tags: [3. Genres]
+      summary: Danh sách tất cả thể loại phim
+      description: Công khai.
+      operationId: getAllGenres
+      responses:
+        '200':
+          description: Lấy danh sách thể loại thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseGenreList'
+    post:
+      tags: [3. Genres]
+      summary: '[ADMIN] Tạo thể loại phim mới'
+      description: Yêu cầu quyền `ADMIN`.
+      operationId: createGenre
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenreDTO'
+      responses:
+        '200':
+          description: Tạo thể loại mới thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseGenre'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/genres/{id}:
+    put:
+      tags: [3. Genres]
+      summary: '[ADMIN] Cập nhật thể loại phim'
+      description: Yêu cầu quyền `ADMIN`.
+      operationId: updateGenre
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPathParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GenreDTO'
+      responses:
+        '200':
+          description: Cập nhật thể loại thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseGenre'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    delete:
+      tags: [3. Genres]
+      summary: '[ADMIN] Xóa thể loại phim'
+      description: Yêu cầu quyền `ADMIN`. Chặn xóa nếu đang có phim sử dụng thể loại này.
+      operationId: deleteGenre
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPathParam'
+      responses:
+        '200':
+          description: Xóa thể loại thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseVoid'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  # ==================== 4. MOVIES ====================
+  /api/movies:
+    get:
+      tags: [4. Movies]
+      summary: Tìm kiếm & phân trang phim
+      description: Công khai. Lọc phim theo từ khóa (`title`), trạng thái (`NOW_SHOWING`, `COMING_SOON`, `ENDED`) và sắp xếp.
+      operationId: getMovies
+      parameters:
+        - name: search
+          in: query
+          description: Từ khóa tìm kiếm theo tên phim
+          schema:
+            type: string
+        - name: status
+          in: query
+          description: Lọc theo trạng thái phim
+          schema:
+            $ref: '#/components/schemas/MovieStatus'
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/SizeParam'
+        - name: sortBy
+          in: query
+          description: Trường sắp xếp
+          schema:
+            type: string
+            default: releaseDate
+        - name: direction
+          in: query
+          description: Chiều sắp xếp (`ASC` hoặc `DESC`)
+          schema:
+            type: string
+            enum: [ASC, DESC]
+            default: DESC
+      responses:
+        '200':
+          description: Lấy danh sách phim thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponsePageMovie'
+    post:
+      tags: [4. Movies]
+      summary: '[ADMIN] Tạo phim mới'
+      description: Yêu cầu quyền `ADMIN`.
+      operationId: createMovie
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MovieRequest'
+      responses:
+        '200':
+          description: Tạo phim mới thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseMovie'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/movies/now-showing:
+    get:
+      tags: [4. Movies]
+      summary: Danh sách phim đang chiếu
+      description: Công khai. Trả về các phim có trạng thái `NOW_SHOWING`.
+      operationId: getNowShowingMovies
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/SizeParam'
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponsePageMovie'
+
+  /api/movies/coming-soon:
+    get:
+      tags: [4. Movies]
+      summary: Danh sách phim sắp chiếu
+      description: Công khai. Trả về các phim có trạng thái `COMING_SOON`.
+      operationId: getComingSoonMovies
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/SizeParam'
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponsePageMovie'
+
+  /api/movies/{id}:
+    get:
+      tags: [4. Movies]
+      summary: Chi tiết phim và lịch chiếu nhóm theo rạp
+      description: Công khai.
+      operationId: getMovieById
+      parameters:
+        - $ref: '#/components/parameters/IdPathParam'
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseMovieDetail'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [4. Movies]
+      summary: '[ADMIN] Cập nhật thông tin phim'
+      description: Yêu cầu quyền `ADMIN`.
+      operationId: updateMovie
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPathParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MovieRequest'
+      responses:
+        '200':
+          description: Cập nhật phim thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseMovie'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [4. Movies]
+      summary: '[ADMIN] Xóa phim'
+      description: Yêu cầu quyền `ADMIN`.
+      operationId: deleteMovie
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPathParam'
+      responses:
+        '200':
+          description: Xóa phim thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseVoid'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/movies/{id}/showtimes:
+    get:
+      tags: [4. Movies]
+      summary: Lịch chiếu của phim nhóm theo cụm rạp
+      description: Công khai. Lọc theo `cinemaId`, ngày (`yyyy-MM-dd`) hoặc `city`.
+      operationId: getShowtimesByMovie
+      parameters:
+        - $ref: '#/components/parameters/IdPathParam'
+        - name: cinemaId
+          in: query
+          schema:
+            type: integer
+            format: int64
+        - name: date
+          in: query
+          description: Ngày chiếu định dạng `yyyy-MM-dd`
+          schema:
+            type: string
+            format: date
+            example: '2026-12-25'
+        - name: city
+          in: query
+          schema:
+            type: string
+            example: Hồ Chí Minh
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseCinemaShowtimeGroupList'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/movies/{id}/poster:
+    put:
+      tags: [4. Movies]
+      summary: '[ADMIN] Tải poster phim lên Cloudinary'
+      description: Yêu cầu quyền `ADMIN`. Upload file ảnh tối đa 10MB lên Cloudinary và cập nhật `posterUrl`.
+      operationId: uploadPoster
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPathParam'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: Tệp ảnh poster (JPG/PNG/WEBP)
+      responses:
+        '200':
+          description: Tải poster thành công, trả về URL ảnh Cloudinary
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseString'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ==================== 5. CINEMAS ====================
+  /api/cinemas:
+    get:
+      tags: [5. Cinemas]
+      summary: Danh sách cụm rạp chiếu phim
+      description: Công khai. Có thể lọc theo thành phố (`city`).
+      operationId: getAllCinemas
+      parameters:
+        - name: city
+          in: query
+          description: Tên thành phố
+          schema:
+            type: string
+            example: Hồ Chí Minh
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseCinemaList'
+    post:
+      tags: [5. Cinemas]
+      summary: '[ADMIN] Tạo cụm rạp mới'
+      description: Yêu cầu quyền `ADMIN`.
+      operationId: createCinema
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CinemaDTO'
+      responses:
+        '200':
+          description: Tạo rạp phim thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseCinema'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/cinemas/{id}:
+    get:
+      tags: [5. Cinemas]
+      summary: Chi tiết cụm rạp
+      description: Công khai.
+      operationId: getCinemaById
+      parameters:
+        - $ref: '#/components/parameters/IdPathParam'
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseCinema'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [5. Cinemas]
+      summary: '[ADMIN] Cập nhật cụm rạp'
+      description: Yêu cầu quyền `ADMIN`.
+      operationId: updateCinema
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPathParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CinemaDTO'
+      responses:
+        '200':
+          description: Cập nhật rạp phim thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseCinema'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [5. Cinemas]
+      summary: '[ADMIN] Xóa cụm rạp'
+      description: Yêu cầu quyền `ADMIN`. Chặn xóa nếu rạp đang có phòng chiếu hoạt động.
+      operationId: deleteCinema
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPathParam'
+      responses:
+        '200':
+          description: Xóa rạp thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseVoid'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  # ==================== 6. ROOMS ====================
+  /api/cinemas/{cinemaId}/rooms:
+    get:
+      tags: [6. Rooms]
+      summary: Danh sách phòng chiếu của rạp
+      description: Công khai.
+      operationId: getRoomsByCinema
+      parameters:
+        - name: cinemaId
+          in: path
+          required: true
+          description: ID cụm rạp
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseRoomList'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [6. Rooms]
+      summary: '[ADMIN] Tạo phòng chiếu mới trong rạp'
+      description: Yêu cầu quyền `ADMIN`.
+      operationId: createRoom
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: cinemaId
+          in: path
+          required: true
+          description: ID cụm rạp
+          schema:
+            type: integer
+            format: int64
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoomDTO'
+      responses:
+        '200':
+          description: Tạo phòng thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseRoom'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/rooms/{id}:
+    get:
+      tags: [6. Rooms]
+      summary: '[ADMIN / STAFF] Chi tiết phòng chiếu'
+      description: Yêu cầu quyền `ADMIN` hoặc `STAFF`.
+      operationId: getRoomById
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPathParam'
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseRoom'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [6. Rooms]
+      summary: '[ADMIN] Cập nhật phòng chiếu'
+      description: Yêu cầu quyền `ADMIN`.
+      operationId: updateRoom
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPathParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoomDTO'
+      responses:
+        '200':
+          description: Cập nhật phòng thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseRoom'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [6. Rooms]
+      summary: '[ADMIN] Xóa phòng chiếu'
+      description: Yêu cầu quyền `ADMIN`.
+      operationId: deleteRoom
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPathParam'
+      responses:
+        '200':
+          description: Xóa phòng thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseVoid'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/rooms/{id}/seats/generate:
+    post:
+      tags: [6. Rooms]
+      summary: '[ADMIN] Sinh sơ đồ ghế tự động cho phòng chiếu'
+      description: Yêu cầu quyền `ADMIN`. Tạo ma trận ghế (`totalRows` x `totalColumns`) cho phòng chiếu.
+      operationId: generateSeats
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPathParam'
+        - name: totalRows
+          in: query
+          required: true
+          description: Số hàng ghế
+          schema:
+            type: integer
+            example: 8
+        - name: totalColumns
+          in: query
+          required: true
+          description: Số cột ghế mỗi hàng
+          schema:
+            type: integer
+            example: 12
+      responses:
+        '200':
+          description: Tạo ghế ngồi cho phòng thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseVoid'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ==================== 7. SEATS ====================
+  /api/rooms/{roomId}/seats:
+    get:
+      tags: [7. Seats]
+      summary: '[ADMIN / STAFF] Danh sách ghế gốc của phòng chiếu'
+      description: Yêu cầu quyền `ADMIN` hoặc `STAFF`.
+      operationId: getSeatsByRoom
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: roomId
+          in: path
+          required: true
+          description: ID phòng chiếu
+          schema:
+            type: integer
+            format: int64
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseSeatList'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/seats/{id}:
+    put:
+      tags: [7. Seats]
+      summary: '[ADMIN] Cập nhật thông tin / loại ghế'
+      description: Yêu cầu quyền `ADMIN`.
+      operationId: updateSeat
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPathParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SeatDTO'
+      responses:
+        '200':
+          description: Cập nhật ghế thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseSeat'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [7. Seats]
+      summary: '[ADMIN] Xóa ghế khỏi phòng chiếu'
+      description: Yêu cầu quyền `ADMIN`.
+      operationId: deleteSeat
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPathParam'
+      responses:
+        '200':
+          description: Xóa ghế thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseVoid'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/seats/hold:
+    post:
+      tags: [7. Seats]
+      summary: Broadcast trạng thái giữ/nhả ghế Realtime qua WebSocket
+      description: Yêu cầu đăng nhập. Phát sự kiện STOMP tới `/topic/showtimes/{showtimeId}/seats`.
+      operationId: holdSeatRealtime
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SeatEventDTO'
+      responses:
+        '200':
+          description: Phát sự kiện cập nhật ghế thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseVoid'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # ==================== 8. SHOWTIMES ====================
+  /api/showtimes:
+    get:
+      tags: [8. Showtimes]
+      summary: Tra cứu danh sách suất chiếu
+      description: Công khai. Hỗ trợ lọc theo `movieId`, `cinemaId`, `date` và phân trang.
+      operationId: getAllShowtimes
+      parameters:
+        - name: movieId
+          in: query
+          schema:
+            type: integer
+            format: int64
+        - name: cinemaId
+          in: query
+          schema:
+            type: integer
+            format: int64
+        - name: date
+          in: query
+          description: Ngày chiếu định dạng `yyyy-MM-dd`
+          schema:
+            type: string
+            format: date
+            example: '2026-12-25'
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/SizeParam'
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponsePageShowtime'
+    post:
+      tags: [8. Showtimes]
+      summary: '[ADMIN] Tạo suất chiếu mới'
+      description: Yêu cầu quyền `ADMIN`. Kiểm tra trùng giờ phòng chiếu và tự động khởi tạo sơ đồ ghế `SeatShowtime`.
+      operationId: createShowtime
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ShowtimeRequest'
+      responses:
+        '200':
+          description: Tạo suất chiếu thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseShowtime'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/showtimes/{id}:
+    get:
+      tags: [8. Showtimes]
+      summary: Chi tiết suất chiếu
+      description: Công khai.
+      operationId: getShowtimeById
+      parameters:
+        - $ref: '#/components/parameters/IdPathParam'
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseShowtime'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [8. Showtimes]
+      summary: '[ADMIN] Cập nhật suất chiếu'
+      description: Yêu cầu quyền `ADMIN`.
+      operationId: updateShowtime
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPathParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ShowtimeRequest'
+      responses:
+        '200':
+          description: Cập nhật suất chiếu thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseShowtime'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [8. Showtimes]
+      summary: '[ADMIN] Hủy suất chiếu'
+      description: Yêu cầu quyền `ADMIN`.
+      operationId: cancelShowtime
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPathParam'
+      responses:
+        '200':
+          description: Xóa suất chiếu thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseVoid'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/showtimes/{id}/seats:
+    get:
+      tags: [8. Showtimes]
+      summary: Sơ đồ ghế và giá vé theo suất chiếu
+      description: Công khai. Trả về danh sách ghế kèm trạng thái (`AVAILABLE`, `HELD`, `BOOKED`) và giá vé từng ghế.
+      operationId: getSeatsOfShowtime
+      parameters:
+        - $ref: '#/components/parameters/IdPathParam'
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseSeatList'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ==================== 9. PROMOTIONS ====================
+  /api/promotions/active:
+    get:
+      tags: [9. Promotions]
+      summary: Danh sách mã khuyến mãi đang hiệu lực
+      description: Công khai. Trả về các mã đang kích hoạt và còn trong thời gian áp dụng.
+      operationId: getActivePromotions
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponsePromotionList'
+
+  /api/promotions/apply:
+    post:
+      tags: [9. Promotions]
+      summary: Kiểm tra & áp dụng mã khuyến mãi
+      description: Yêu cầu đăng nhập. Kiểm tra hiệu lực, thời hạn và giới hạn lượt sử dụng của mã khuyến mãi.
+      operationId: applyPromotion
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: code
+          in: query
+          required: true
+          description: Mã khuyến mãi
+          schema:
+            type: string
+            example: CINEVIP20
+      responses:
+        '200':
+          description: Khuyến mãi hợp lệ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponsePromotion'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/promotions:
+    get:
+      tags: [9. Promotions]
+      summary: '[ADMIN] Toàn bộ danh sách khuyến mãi'
+      description: Yêu cầu quyền `ADMIN`.
+      operationId: getAllPromotions
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponsePromotionList'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [9. Promotions]
+      summary: '[ADMIN] Tạo mã khuyến mãi mới'
+      description: Yêu cầu quyền `ADMIN`.
+      operationId: createPromotion
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PromotionDTO'
+      responses:
+        '200':
+          description: Tạo khuyến mãi thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponsePromotion'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/promotions/{id}:
+    put:
+      tags: [9. Promotions]
+      summary: '[ADMIN] Cập nhật mã khuyến mãi'
+      description: Yêu cầu quyền `ADMIN`.
+      operationId: updatePromotion
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPathParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PromotionDTO'
+      responses:
+        '200':
+          description: Cập nhật thông tin khuyến mãi thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponsePromotion'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [9. Promotions]
+      summary: '[ADMIN] Xóa mã khuyến mãi'
+      description: Yêu cầu quyền `ADMIN`.
+      operationId: deletePromotion
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPathParam'
+      responses:
+        '200':
+          description: Xóa khuyến mãi thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseVoid'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ==================== 10. BOOKINGS ====================
+  /api/bookings:
+    post:
+      tags: [10. Bookings]
+      summary: Đặt vé & giữ ghế phân tán (Redis Lock 15 phút)
+      description: |
+        Yêu cầu đăng nhập. Khóa danh sách ghế bằng Redis `SETNX` trong `900s` (15 phút).
+        Nếu có bất kỳ ghế nào bị giữ trước, toàn bộ ghế vừa lock được rollback tự động.
+      operationId: createBooking
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BookingRequest'
+      responses:
+        '200':
+          description: Tạo vé thành công (trạng thái PENDING)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseBooking'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    get:
+      tags: [10. Bookings]
+      summary: '[ADMIN / STAFF] Danh sách toàn bộ đơn đặt vé'
+      description: Yêu cầu quyền `ADMIN` hoặc `STAFF`. Lọc theo `status`, `userId`, `date`.
+      operationId: getAllBookings
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/BookingStatus'
+        - name: userId
+          in: query
+          schema:
+            type: integer
+            format: int64
+        - name: date
+          in: query
+          description: Ngày đặt vé (`yyyy-MM-dd`)
+          schema:
+            type: string
+            format: date
+            example: '2026-12-25'
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/SizeParam'
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponsePageBooking'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/bookings/me:
+    get:
+      tags: [10. Bookings]
+      summary: Lịch sử đặt vé cá nhân
+      description: Yêu cầu đăng nhập. Trả về các đơn đặt vé của tài khoản hiện tại.
+      operationId: getMyBookings
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/SizeParam'
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponsePageBooking'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/bookings/{id}:
+    get:
+      tags: [10. Bookings]
+      summary: Chi tiết đơn đặt vé theo ID
+      description: Yêu cầu đăng nhập (chỉ chủ đơn hoặc `ADMIN`/`STAFF` mới có quyền truy cập).
+      operationId: getBookingById
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPathParam'
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseBooking'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/bookings/code/{bookingCode}:
+    get:
+      tags: [10. Bookings]
+      summary: '[ADMIN / STAFF] Tra cứu đơn vé theo mã bookingCode'
+      description: Yêu cầu quyền `ADMIN` hoặc `STAFF`. Dùng kiểm tra vé tại quầy bằng mã UUID.
+      operationId: getBookingByCode
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: bookingCode
+          in: path
+          required: true
+          description: Mã đơn đặt vé (UUID)
+          schema:
+            type: string
+            example: 9f6c3f41-8f2a-4c3b-a9d1-123456789abc
+      responses:
+        '200':
+          description: Kiểm tra vé thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseBooking'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/bookings/{id}/cancel:
+    put:
+      tags: [10. Bookings]
+      summary: Hủy đơn đặt vé
+      description: Yêu cầu đăng nhập. Khách hàng được hủy đơn `PENDING`; `ADMIN`/`STAFF` có thể hủy vé trước giờ chiếu. Giải phóng lock ghế và hoàn lượt khuyến mãi.
+      operationId: cancelBooking
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPathParam'
+      responses:
+        '200':
+          description: Hủy vé thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseVoid'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  # ==================== 11. PAYMENTS ====================
+  /api/payments:
+    post:
+      tags: [11. Payments]
+      summary: Khởi tạo giao dịch thanh toán VNPay
+      description: Yêu cầu đăng nhập. Sinh URL chuyển hướng tới cổng VNPay Sandbox kèm chữ ký toàn vẹn `HMAC-SHA512`.
+      operationId: createPayment
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PaymentRequest'
+      responses:
+        '200':
+          description: Tạo hóa đơn thanh toán thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponsePayment'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/payments/{id}:
+    get:
+      tags: [11. Payments]
+      summary: '[ADMIN / STAFF] Chi tiết giao dịch thanh toán'
+      description: Yêu cầu quyền `ADMIN` hoặc `STAFF`.
+      operationId: getPaymentById
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPathParam'
+      responses:
+        '200':
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponsePayment'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/payments/vnpay/callback:
+    get:
+      tags: [11. Payments]
+      summary: VNPay Callback / IPN Webhook
+      description: |
+        Công khai. Tiếp nhận kết quả từ VNPay Sandbox, xác minh chữ ký `vnp_SecureHash`.
+        Xử lý lũy đẳng (Idempotent): bỏ qua nếu đơn vé đã ở trạng thái `PAID`. Khi thành công sẽ cập nhật ghế sang `BOOKED` và gửi email xác nhận bất đồng bộ.
+      operationId: vnpayCallback
+      parameters:
+        - name: vnp_TxnRef
+          in: query
+          description: Mã booking ID
+          schema:
+            type: string
+        - name: vnp_ResponseCode
+          in: query
+          description: '`00` = giao dịch thành công'
+          schema:
+            type: string
+        - name: vnp_TransactionStatus
+          in: query
+          description: '`00` = thành công'
+          schema:
+            type: string
+        - name: vnp_TransactionNo
+          in: query
+          description: Mã giao dịch phía VNPay
+          schema:
+            type: string
+        - name: vnp_SecureHash
+          in: query
+          description: Chữ ký HMAC-SHA512 từ VNPay
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Xử lý callback thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseVoid'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /api/payments/{id}/refund:
+    post:
+      tags: [11. Payments]
+      summary: '[ADMIN] Hoàn tiền giao dịch VNPay'
+      description: Yêu cầu quyền `ADMIN`. Gọi API VNPay Refund cho giao dịch đã `SUCCESS`, hủy đơn vé và nhả ghế về `AVAILABLE`.
+      operationId: refundPayment
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/IdPathParam'
+      responses:
+        '200':
+          description: Hoàn trả thành công
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiResponseVoid'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+# ==================== COMPONENTS ====================
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Nhập JWT Access Token từ API `/api/auth/login` (không cần gõ tiền tố `Bearer `).
+
+  parameters:
+    IdPathParam:
+      name: id
+      in: path
+      required: true
+      description: ID tài nguyên
+      schema:
+        type: integer
+        format: int64
+        example: 1
+    PageParam:
+      name: page
+      in: query
+      description: Số trang (bắt đầu từ 0)
+      schema:
+        type: integer
+        default: 0
+    SizeParam:
+      name: size
+      in: query
+      description: Số phần tử mỗi trang
+      schema:
+        type: integer
+        default: 10
+
+  responses:
+    BadRequest:
+      description: Dữ liệu đầu vào hoặc chữ ký không hợp lệ (400 Bad Request)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiResponseError'
+    Unauthorized:
+      description: Chưa xác thực hoặc Token không hợp lệ / hết hạn (401 Unauthorized)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiResponseError'
+    Forbidden:
+      description: Không đủ quyền truy cập tài nguyên này (403 Forbidden)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiResponseError'
+    NotFound:
+      description: Không tìm thấy tài nguyên (404 Not Found)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiResponseError'
+    Conflict:
+      description: Xung đột trạng thái, trùng dữ liệu hoặc ghế đã bị giữ (409 Conflict)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiResponseError'
+    TooManyRequests:
+      description: Vượt quá giới hạn tần suất yêu cầu (429 Too Many Requests)
+      headers:
+        Retry-After:
+          description: Số giây cần chờ trước khi gửi lại request
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiResponseError'
+
+  schemas:
+    # ---------- Enums ----------
+    Role:
+      type: string
+      enum: [ADMIN, STAFF, CUSTOMER]
+    AgeRating:
+      type: string
+      enum: [P, C13, C16, C18]
+    MovieStatus:
+      type: string
+      enum: [COMING_SOON, NOW_SHOWING, ENDED]
+    RoomType:
+      type: string
+      enum: [TWO_D, THREE_D, IMAX, FOUR_DX]
+    SeatType:
+      type: string
+      enum: [NORMAL, VIP, COUPLE]
+    SeatStatus:
+      type: string
+      enum: [AVAILABLE, HELD, BOOKED]
+    ShowtimeStatus:
+      type: string
+      enum: [SCHEDULED, ONGOING, ENDED, CANCELLED]
+    BookingStatus:
+      type: string
+      enum: [PENDING, PAID, CANCELLED, EXPIRED]
+    PaymentMethod:
+      type: string
+      enum: [MOMO, VNPAY, CREDIT_CARD, CASH]
+    PaymentStatus:
+      type: string
+      enum: [PENDING, SUCCESS, FAILED, REFUNDED]
+    DiscountType:
+      type: string
+      enum: [PERCENT, FIXED_AMOUNT]
+    SeatEventType:
+      type: string
+      enum: [SEAT_HELD, SEAT_RELEASED, SEAT_BOOKED]
+
+    # ---------- Request DTOs ----------
+    RegisterRequest:
+      type: object
+      required: [fullName, email, password, phoneNumber]
+      properties:
+        fullName:
+          type: string
+          example: Nguyễn Văn An
+        email:
+          type: string
+          format: email
+          example: khachhang@example.com
+        password:
+          type: string
+          minLength: 8
+          maxLength: 50
+          example: Password123!
+        phoneNumber:
+          type: string
+          pattern: '^(0|\+84)[0-9]{9,10}$'
+          example: '0912345678'
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          example: khachhang@example.com
+        password:
+          type: string
+          minLength: 8
+          maxLength: 50
+          example: Password123!
+
+    RefreshTokenRequest:
+      type: object
+      required: [refreshToken]
+      properties:
+        refreshToken:
+          type: string
+          example: eyJhbGciOiJIUzUxMiJ9...
+
+    UpdateProfileRequest:
+      type: object
+      properties:
+        fullName:
+          type: string
+          example: Nguyễn Văn Bình
+        phoneNumber:
+          type: string
+          pattern: '^(0|\+84)[0-9]{9,10}$'
+          example: '0987654321'
+        avatarUrl:
+          type: string
+          example: https://res.cloudinary.com/demo/image/upload/avatar.jpg
+        dateOfBirth:
+          type: string
+          format: date
+          example: '1999-05-20'
+
+    ChangePasswordRequest:
+      type: object
+      required: [oldPassword, newPassword]
+      properties:
+        oldPassword:
+          type: string
+          example: Password123!
+        newPassword:
+          type: string
+          minLength: 8
+          maxLength: 50
+          example: NewPassword456!
+
+    MovieRequest:
+      type: object
+      required: [title, duration, ageRating, status]
+      properties:
+        title:
+          type: string
+          example: 'Dune: Hành Tinh Cát - Phần Hai'
+        description:
+          type: string
+          example: Paul Atreides hợp lực với Chani và người Fremen...
+        duration:
+          type: integer
+          example: 166
+        posterUrl:
+          type: string
+          example: https://res.cloudinary.com/demo/image/upload/dune2.jpg
+        trailerUrl:
+          type: string
+          example: https://www.youtube.com/watch?v=Way9Dexny3w
+        releaseDate:
+          type: string
+          format: date
+          example: '2026-12-01'
+        director:
+          type: string
+          example: Denis Villeneuve
+        cast:
+          type: string
+          example: Timothée Chalamet, Zendaya
+        language:
+          type: string
+          example: Tiếng Anh
+        subtitle:
+          type: string
+          example: Tiếng Việt
+        ageRating:
+          $ref: '#/components/schemas/AgeRating'
+        status:
+          $ref: '#/components/schemas/MovieStatus'
+        genreIds:
+          type: array
+          items:
+            type: integer
+            format: int64
+          example: [1, 2]
+
+    ShowtimeRequest:
+      type: object
+      required: [movieId, roomId, startTime, basePrice, status]
+      properties:
+        movieId:
+          type: integer
+          format: int64
+          example: 1
+        roomId:
+          type: integer
+          format: int64
+          example: 1
+        startTime:
+          type: string
+          format: date-time
+          example: '2026-12-25T19:30:00'
+        basePrice:
+          type: number
+          example: 120000
+        status:
+          $ref: '#/components/schemas/ShowtimeStatus'
+
+    BookingRequest:
+      type: object
+      required: [showtimeId, seatIds, paymentMethod]
+      properties:
+        showtimeId:
+          type: integer
+          format: int64
+          example: 1
+        seatIds:
+          type: array
+          items:
+            type: integer
+            format: int64
+          example: [10, 11]
+        promotionCode:
+          type: string
+          example: CINEVIP20
+        paymentMethod:
+          $ref: '#/components/schemas/PaymentMethod'
+
+    PaymentRequest:
+      type: object
+      required: [bookingId]
+      properties:
+        bookingId:
+          type: integer
+          format: int64
+          example: 1
+        method:
+          $ref: '#/components/schemas/PaymentMethod'
+
+    SeatEventDTO:
+      type: object
+      required: [type, showtimeId, seatId]
+      properties:
+        type:
+          $ref: '#/components/schemas/SeatEventType'
+        showtimeId:
+          type: integer
+          format: int64
+          example: 1
+        seatId:
+          type: integer
+          format: int64
+          example: 15
+        userId:
+          type: integer
+          format: int64
+          example: 1
+
+    # ---------- Response / Shared DTOs ----------
+    UserDTO:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        fullName:
+          type: string
+        email:
+          type: string
+        phoneNumber:
+          type: string
+        avatarUrl:
+          type: string
+        role:
+          $ref: '#/components/schemas/Role'
+
+    LoginResponse:
+      type: object
+      properties:
+        accessToken:
+          type: string
+        refreshToken:
+          type: string
+        user:
+          $ref: '#/components/schemas/UserDTO'
+
+    GenreDTO:
+      type: object
+      required: [name]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+          example: Khoa Học Viễn Tưởng
+
+    MovieDTO:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        title:
+          type: string
+        description:
+          type: string
+        duration:
+          type: integer
+        posterUrl:
+          type: string
+        trailerUrl:
+          type: string
+        releaseDate:
+          type: string
+          format: date
+        director:
+          type: string
+        cast:
+          type: string
+        rating:
+          type: number
+          format: double
+        ageRating:
+          $ref: '#/components/schemas/AgeRating'
+        status:
+          $ref: '#/components/schemas/MovieStatus'
+        genreNames:
+          type: array
+          items:
+            type: string
+
+    CinemaDTO:
+      type: object
+      required: [name, address, city, phoneNumber]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+          example: CineBook Landmark 81
+        address:
+          type: string
+          example: 720A Điện Biên Phủ, Bình Thạnh
+        city:
+          type: string
+          example: Hồ Chí Minh
+        phoneNumber:
+          type: string
+          pattern: '^(0|\+84)[0-9]{9}$'
+          example: '0912345678'
+
+    RoomDTO:
+      type: object
+      required: [name, type]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+          example: Phòng 01 IMAX
+        type:
+          $ref: '#/components/schemas/RoomType'
+        totalSeats:
+          type: integer
+          minimum: 0
+          example: 96
+        cinemaId:
+          type: integer
+          format: int64
+
+    SeatDTO:
+      type: object
+      required: [type]
+      properties:
+        seatId:
+          type: integer
+          format: int64
+        seatCode:
+          type: string
+          example: D05
+        rowIndex:
+          type: integer
+        columnIndex:
+          type: integer
+        type:
+          $ref: '#/components/schemas/SeatType'
+        roomId:
+          type: integer
+          format: int64
+        status:
+          $ref: '#/components/schemas/SeatStatus'
+        price:
+          type: number
+          example: 120000
+
+    ShowtimeDTO:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        movieId:
+          type: integer
+          format: int64
+        movieTitle:
+          type: string
+        roomId:
+          type: integer
+          format: int64
+        roomName:
+          type: string
+        roomType:
+          $ref: '#/components/schemas/RoomType'
+        startTime:
+          type: string
+          format: date-time
+        endTime:
+          type: string
+          format: date-time
+        basePrice:
+          type: number
+
+    CinemaShowtimeGroupDTO:
+      type: object
+      properties:
+        cinemaId:
+          type: integer
+          format: int64
+        cinemaName:
+          type: string
+        showtimes:
+          type: array
+          items:
+            $ref: '#/components/schemas/ShowtimeDTO'
+
+    MovieDetailDTO:
+      type: object
+      properties:
+        movie:
+          $ref: '#/components/schemas/MovieDTO'
+        cinemaShowtimes:
+          type: array
+          items:
+            $ref: '#/components/schemas/CinemaShowtimeGroupDTO'
+
+    PromotionDTO:
+      type: object
+      required: [code, discountType, discountValue, startDate, endDate, usageLimit]
+      properties:
+        id:
+          type: integer
+          format: int64
+        code:
+          type: string
+          example: CINEVIP20
+        description:
+          type: string
+          example: Giảm 20% vé xem phim cuối tuần
+        discountType:
+          $ref: '#/components/schemas/DiscountType'
+        discountValue:
+          type: number
+          example: 20
+        startDate:
+          type: string
+          format: date
+          example: '2026-12-01'
+        endDate:
+          type: string
+          format: date
+          example: '2026-12-31'
+        usageLimit:
+          type: integer
+          minimum: 1
+          example: 100
+        usedCount:
+          type: integer
+          example: 5
+        isActive:
+          type: boolean
+          example: true
+
+    BookingResponse:
+      type: object
+      properties:
+        bookingId:
+          type: integer
+          format: int64
+        bookingCode:
+          type: string
+        movie:
+          $ref: '#/components/schemas/MovieDTO'
+        showtime:
+          $ref: '#/components/schemas/ShowtimeDTO'
+        seats:
+          type: array
+          items:
+            $ref: '#/components/schemas/SeatDTO'
+        totalAmount:
+          type: number
+        status:
+          $ref: '#/components/schemas/BookingStatus'
+        bookingTime:
+          type: string
+          format: date-time
+
+    PaymentResponse:
+      type: object
+      properties:
+        transactionCode:
+          type: string
+        status:
+          $ref: '#/components/schemas/PaymentStatus'
+        redirectUrl:
+          type: string
+
+    # ---------- ApiResponse & Pagination Wrappers ----------
+    ApiResponseBase:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        message:
+          type: string
+          example: Thành công
+        errors:
+          type: array
+          nullable: true
+          items:
+            type: string
+        timestamp:
+          type: string
+          format: date-time
+          nullable: true
+
+    ApiResponseError:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponseBase'
+        - type: object
+          properties:
+            success:
+              type: boolean
+              example: false
+            data:
+              nullable: true
+              example: null
+
+    ApiResponseVoid:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponseBase'
+        - type: object
+          properties:
+            data:
+              nullable: true
+              example: null
+
+    ApiResponseString:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponseBase'
+        - type: object
+          properties:
+            data:
+              type: string
+
+    ApiResponseUser:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponseBase'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/UserDTO'
+
+    ApiResponseLogin:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponseBase'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/LoginResponse'
+
+    ApiResponseGenre:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponseBase'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/GenreDTO'
+
+    ApiResponseGenreList:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponseBase'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/GenreDTO'
+
+    ApiResponseMovie:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponseBase'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/MovieDTO'
+
+    ApiResponseMovieDetail:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponseBase'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/MovieDetailDTO'
+
+    ApiResponseCinemaShowtimeGroupList:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponseBase'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/CinemaShowtimeGroupDTO'
+
+    ApiResponseCinema:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponseBase'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/CinemaDTO'
+
+    ApiResponseCinemaList:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponseBase'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/CinemaDTO'
+
+    ApiResponseRoom:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponseBase'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/RoomDTO'
+
+    ApiResponseRoomList:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponseBase'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/RoomDTO'
+
+    ApiResponseSeat:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponseBase'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/SeatDTO'
+
+    ApiResponseSeatList:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponseBase'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/SeatDTO'
+
+    ApiResponseShowtime:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponseBase'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/ShowtimeDTO'
+
+    ApiResponsePromotion:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponseBase'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/PromotionDTO'
+
+    ApiResponsePromotionList:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponseBase'
+        - type: object
+          properties:
+            data:
+              type: array
+              items:
+                $ref: '#/components/schemas/PromotionDTO'
+
+    ApiResponseBooking:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponseBase'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/BookingResponse'
+
+    ApiResponsePayment:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponseBase'
+        - type: object
+          properties:
+            data:
+              $ref: '#/components/schemas/PaymentResponse'
+
+    PageMetadata:
+      type: object
+      properties:
+        currentPage:
+          type: integer
+        pageSize:
+          type: integer
+        totalItems:
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+        hasNext:
+          type: boolean
+        hasPrevious:
+          type: boolean
+
+    ApiResponsePageUser:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponseBase'
+        - type: object
+          properties:
+            data:
+              allOf:
+                - $ref: '#/components/schemas/PageMetadata'
+                - type: object
+                  properties:
+                    items:
+                      type: array
+                      items:
+                        $ref: '#/components/schemas/UserDTO'
+
+    ApiResponsePageMovie:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponseBase'
+        - type: object
+          properties:
+            data:
+              allOf:
+                - $ref: '#/components/schemas/PageMetadata'
+                - type: object
+                  properties:
+                    items:
+                      type: array
+                      items:
+                        $ref: '#/components/schemas/MovieDTO'
+
+    ApiResponsePageShowtime:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponseBase'
+        - type: object
+          properties:
+            data:
+              allOf:
+                - $ref: '#/components/schemas/PageMetadata'
+                - type: object
+                  properties:
+                    items:
+                      type: array
+                      items:
+                        $ref: '#/components/schemas/ShowtimeDTO'
+
+    ApiResponsePageBooking:
+      allOf:
+        - $ref: '#/components/schemas/ApiResponseBase'
+        - type: object
+          properties:
+            data:
+              allOf:
+                - $ref: '#/components/schemas/PageMetadata'
+                - type: object
+                  properties:
+                    items:
+                      type: array
+                      items:
+                        $ref: '#/components/schemas/BookingResponse'

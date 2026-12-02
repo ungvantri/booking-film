@@ -25,6 +25,14 @@ public class RateLimitFilter extends OncePerRequestFilter {
     private final RateLimitingService rateLimitingService;
 
     @Override
+    protected boolean shouldNotFilter(HttpServletRequest request) {
+        String path = request.getRequestURI();
+        return path.equals("/openapi.yaml")
+                || path.startsWith("/swagger-ui")
+                || path.equals("/v3/api-docs/swagger-config");
+    }
+
+    @Override
     protected void doFilterInternal(HttpServletRequest request,
                                     HttpServletResponse response,
                                     FilterChain filterChain) throws ServletException, IOException {
