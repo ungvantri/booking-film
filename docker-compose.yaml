@@ -36,6 +36,27 @@ services:
       retries: 5
       start_period: 5s
 
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.4.2
+    container_name: booking-film-elasticsearch
+    restart: always
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - ES_JAVA_OPTS=-Xms512m -Xmx512m
+    ports:
+      - "9200:9200"
+    volumes:
+      - elasticsearch_data:/usr/share/elasticsearch/data
+    networks:
+      - booking-net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
   app:
     image: ungvantri91/booking-film:${IMAGE_TAG:-latest}
     build:
@@ -48,6 +69,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
     ports:
       - "8080:8080"
     environment:
@@ -56,12 +79,14 @@ services:
       - SPRING_DATASOURCE_PASSWORD=${DB_PASSWORD:-123456}
       - REDIS_HOST=redis
       - REDIS_PORT=6379
+      - ELASTICSEARCH_URIS=http://elasticsearch:9200
     networks:
       - booking-net
 
 volumes:
   mysql_data:
   redis_data:
+  elasticsearch_data:
 
 networks:
   booking-net:

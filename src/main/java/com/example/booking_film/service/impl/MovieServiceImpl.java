@@ -2,6 +2,7 @@ package com.example.booking_film.service.impl;
 
 import com.example.booking_film.customexception.ResourceInUseException;
 import com.example.booking_film.customexception.ResourceNotFoundException;
+import com.example.booking_film.document.MovieDocument;
 import com.example.booking_film.dto.request.MovieRequest;
 import com.example.booking_film.dto.response.*;
 import com.example.booking_film.entity.Genre;
@@ -11,6 +12,7 @@ import com.example.booking_film.enums.MovieStatus;
 import com.example.booking_film.mapper.MovieMapper;
 import com.example.booking_film.repository.GenreRepository;
 import com.example.booking_film.repository.MovieRepository;
+import com.example.booking_film.repository.custom.MovieSearchRepositoryCustom;
 import com.example.booking_film.service.CloudinaryService;
 import com.example.booking_film.service.MovieService;
 import com.example.booking_film.util.ShowtimeUtil;
@@ -47,13 +49,14 @@ public class MovieServiceImpl implements MovieService {
     @Autowired
     private GenreRepository genreRepository;
 
+    @Autowired
+    private MovieSearchRepositoryCustom movieSearchRepositoryCustom;
+
     @Override
     @Cacheable(value = "movies_filter", key = "(#search == null ? '' : #search) + '-' + #status + '-' + #page + '-' + #size + '-' + #sortBy + '-' + #direction")
     public PageResponse<MovieDTO> getMovies(String search, MovieStatus status, int page, int size, String sortBy, String direction) {
-        Sort sort = direction.equalsIgnoreCase("ASC") ? Sort.by(sortBy).ascending() : Sort.by(sortBy).descending();
-        Pageable pageable = PageRequest.of(page, size, sort);
-        Page<Movie> pages = movieRepository.findByFilters(search, status, pageable);
-        List<MovieDTO> items = movieMapper.toDtoList(pages.getContent());
+        Page<MovieDocument> pages = movieSearchRepositoryCustom.searchMovies(search, status, page, size, sortBy, direction);
+        List<MovieDTO> items = movieMapper.toDtoListFromDocuments(pages.getContent());
         return PageResponse.<MovieDTO> builder()
                 .items(items)
                 .currentPage(pages.getNumber())
