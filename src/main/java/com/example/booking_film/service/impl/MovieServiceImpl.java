@@ -3,19 +3,25 @@ package com.example.booking_film.service.impl;
 import com.example.booking_film.customexception.ResourceInUseException;
 import com.example.booking_film.customexception.ResourceNotFoundException;
 import com.example.booking_film.document.MovieDocument;
+import com.example.booking_film.dto.event.MovieSyncPayload;
 import com.example.booking_film.dto.request.MovieRequest;
 import com.example.booking_film.dto.response.*;
 import com.example.booking_film.entity.Genre;
 import com.example.booking_film.entity.Movie;
+import com.example.booking_film.entity.OutboxEvent;
 import com.example.booking_film.entity.Showtime;
 import com.example.booking_film.enums.MovieStatus;
+import com.example.booking_film.enums.SyncAction;
 import com.example.booking_film.mapper.MovieMapper;
 import com.example.booking_film.repository.GenreRepository;
 import com.example.booking_film.repository.MovieRepository;
+import com.example.booking_film.repository.MovieSearchRepository;
+import com.example.booking_film.repository.OutboxEventRepository;
 import com.example.booking_film.repository.custom.MovieSearchRepositoryCustom;
 import com.example.booking_film.service.CloudinaryService;
 import com.example.booking_film.service.MovieService;
 import com.example.booking_film.util.ShowtimeUtil;
+import tools.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
@@ -51,6 +57,15 @@ public class MovieServiceImpl implements MovieService {
 
     @Autowired
     private MovieSearchRepositoryCustom movieSearchRepositoryCustom;
+
+    @Autowired
+    private MovieSearchRepository movieSearchRepository;
+
+    @Autowired
+    private OutboxEventRepository outboxEventRepository;
+
+    @Autowired
+    private ObjectMapper objectMapper;
 
     @Override
     @Cacheable(value = "movies_filter", key = "(#search == null ? '' : #search) + '-' + #status + '-' + #page + '-' + #size + '-' + #sortBy + '-' + #direction")
@@ -135,6 +150,7 @@ public class MovieServiceImpl implements MovieService {
         }
         movie.setGenres(genres);
         Movie saved = movieRepository.save(movie);
+        saveMovieOutboxEvent(saved.getId(), SyncAction.UPSERT);
         return movieMapper.toDto(saved);
     }
 
@@ -160,6 +176,7 @@ public class MovieServiceImpl implements MovieService {
         List<Genre> genres = genreRepository.findAllById(request.getGenreIds());
         movie.setGenres(genres);
         Movie saved = movieRepository.save(movie);
+        saveMovieOutboxEvent(saved.getId(), SyncAction.UPSERT);
         return movieMapper.toDto(saved);
     }
 
@@ -175,6 +192,7 @@ public class MovieServiceImpl implements MovieService {
             throw new ResourceInUseException("Không thể xóa phim vì vẫn còn suất chiếu liên kết");
         }
         movieRepository.delete(movie);
+        saveMovieOutboxEvent(id, SyncAction.DELETE);
     }
 
     @Override
@@ -188,6 +206,29 @@ public class MovieServiceImpl implements MovieService {
         String url = cloudinaryService.uploadPoster(file);
         movie.setPosterUrl(url);
         movieRepository.save(movie);
+        saveMovieOutboxEvent(id, SyncAction.UPSERT);
         return url;
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    @CacheEvict(value = "movies_filter", allEntries = true)
+    public long reindexAllMovies() {
+        List<MovieDocument> documents = movieRepository.findAll().stream()
+                .map(movieMapper::toDocument)
+                .toList();
+        if (!documents.isEmpty()) {
+            movieSearchRepository.saveAll(documents);
+        }
+        return documents.size();
+    }
+
+    private void saveMovieOutboxEvent(Long movieId, SyncAction action) {
+        outboxEventRepository.save(OutboxEvent.builder()
+                .aggregateType("movie")
+                .aggregateId(String.valueOf(movieId))
+                .eventType(action.name())
+                .payload(objectMapper.writeValueAsString(new MovieSyncPayload(movieId, action)))
+                .build());
     }
 }

@@ -129,4 +129,13 @@ public class MovieController {
                 .data(url)
                 .build();
     }
+
+    @PostMapping("/reindex")
+    public ApiResponse<Long> reindexMovies() {
+        return ApiResponse.<Long>builder()
+                .success(true)
+                .message("Đồng bộ lại toàn bộ phim sang Elasticsearch thành công")
+                .data(movieService.reindexAllMovies())
+                .build();
+    }
 }

@@ -24,6 +24,9 @@ public interface MovieMapper {
 
     List<MovieDTO> toDtoListFromDocuments(List<MovieDocument> documents);
 
+    @Mapping(target = "genreNames", expression = "java(mapGenreNames(movie.getGenres()))")
+    MovieDocument toDocument(Movie movie);
+
     default List<String> mapGenreNames(List<Genre> genres) {
         if (genres == null) {
             return Collections.emptyList();

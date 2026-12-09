@@ -29,4 +29,6 @@ public interface MovieService {
     void deleteMovie(Long id);
 
     String uploadPoster(Long id, MultipartFile file);
+
+    long reindexAllMovies();
 }

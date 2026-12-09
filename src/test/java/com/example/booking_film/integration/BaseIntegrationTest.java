@@ -10,6 +10,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.resttestclient.TestRestTemplate;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.data.elasticsearch.core.ElasticsearchOperations;
 import org.springframework.data.redis.listener.RedisMessageListenerContainer;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -33,6 +34,12 @@ public abstract class BaseIntegrationTest {
 
     @MockitoBean
     protected RedisMessageListenerContainer redisMessageListenerContainer;
+
+    @MockitoBean
+    protected ElasticsearchOperations elasticsearchOperations;
+
+    @MockitoBean
+    protected MovieSearchRepository movieSearchRepository;
 
     @Autowired
     protected TestRestTemplate restTemplate;

@@ -1,8 +1,10 @@
 package com.example.booking_film;
 
+import com.example.booking_film.repository.MovieSearchRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.data.elasticsearch.core.ElasticsearchOperations;
 import org.springframework.data.redis.listener.RedisMessageListenerContainer;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
@@ -18,6 +20,12 @@ class BookingFilmApplicationTests {
 
     @MockitoBean
     private RedisMessageListenerContainer redisMessageListenerContainer;
+
+    @MockitoBean
+    private ElasticsearchOperations elasticsearchOperations;
+
+    @MockitoBean
+    private MovieSearchRepository movieSearchRepository;
 
     @LocalServerPort
     private int port;
