@@ -1,5 +1,6 @@
 package com.example.booking_film;
 
+import com.example.booking_film.integration.BaseIntegrationTest;
 import com.example.booking_film.repository.MovieSearchRepository;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -15,18 +16,7 @@ import java.net.http.HttpResponse;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-class BookingFilmApplicationTests {
-
-    @MockitoBean
-    private RedisMessageListenerContainer redisMessageListenerContainer;
-
-    @MockitoBean
-    private ElasticsearchOperations elasticsearchOperations;
-
-    @MockitoBean
-    private MovieSearchRepository movieSearchRepository;
-
+class BookingFilmApplicationTests extends BaseIntegrationTest {
     @LocalServerPort
     private int port;
 
