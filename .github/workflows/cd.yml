@@ -7,17 +7,11 @@ on:
       - completed
     branches:
       - main
-  workflow_dispatch:
-    inputs:
-      image_tag:
-        description: "Docker image tag to deploy (mặc định lấy commit SHA)"
-        required: false
-        default: ""
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    if: ${{ github.event.workflow_run.conclusion == 'success' }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -30,7 +24,7 @@ jobs:
           key: ${{ secrets.SERVER_SSH_KEY }}
           port: ${{ secrets.SERVER_PORT || 22 }}
           source: "docker-compose.yaml"
-          target: "~/booking-film/"
+          target: "/home/ubuntu"
 
       - name: Deploy new version via SSH
         uses: appleboy/ssh-action@v1.2.0
@@ -39,15 +33,32 @@ jobs:
           username: ${{ secrets.SERVER_USER }}
           key: ${{ secrets.SERVER_SSH_KEY }}
           port: ${{ secrets.SERVER_PORT || 22 }}
+          script_stop: true
           script: |
-            cd ~/booking-film
-            IMAGE_TAG="${{ github.event.inputs.image_tag }}"
-            if [ -z "$IMAGE_TAG" ]; then
-              IMAGE_TAG="${{ github.event.workflow_run.head_sha || github.sha }}"
+            set -e
+            cd /home/ubuntu
+            touch .env
+            NEW_TAG="${{ github.event.workflow_run.head_sha }}"
+            LAST_GOOD=$(cat .last_good_tag 2>/dev/null || true)
+            
+            set_tag() {
+              sed -i '/^IMAGE_TAG=/d' .env
+              echo "IMAGE_TAG=$1" >> .env
+            }
+            
+            healthy() {
+              curl -fsS --retry 24 --retry-delay 5 --retry-connrefused \ http://localhost:8080/openapi.yaml > /dev/null
+            }
+            if IMAGE_TAG="$NEW_TAG" docker compose pull app \
+               && set_tag "$NEW_TAG" \
+               && docker compose up -d --remove-orphans \
+               && healthy; then
+              echo "$NEW_TAG" > .last_good_tag
+              docker image prune -f
+            else
+              if [ -n "$LAST_GOOD" ]; then
+                set_tag "$LAST_GOOD"
+                docker compose up -d --remove-orphans
+              fi
+              exit 1
             fi
-            echo "Deploying with IMAGE_TAG: $IMAGE_TAG..."
-            export IMAGE_TAG
-            docker compose pull app
-            docker compose up -d --remove-orphans
-            docker image prune -f
-            echo "Deployment completed successfully!"
