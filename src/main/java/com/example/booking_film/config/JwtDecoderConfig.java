@@ -16,7 +16,7 @@ import java.nio.charset.StandardCharsets;
 public class JwtDecoderConfig implements JwtDecoder {
     private final NimbusJwtDecoder nimbusJwtDecoder;
 
-    public JwtDecoderConfig(@Value("${jwt.key}") String key) {
+    public JwtDecoderConfig(@Value("${JWT_KEY}") String key) {
         SecretKey secretKey = new SecretKeySpec(key.getBytes(StandardCharsets.UTF_8), "HS512");
         this.nimbusJwtDecoder = NimbusJwtDecoder
                 .withSecretKey(secretKey)

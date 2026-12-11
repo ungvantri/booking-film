@@ -26,7 +26,7 @@ public class EmailServiceImpl implements EmailService {
     @Autowired
     private BookingRepository bookingRepository;
 
-    @Value("${spring.mail.username}")
+    @Value("${SPRING_MAIL_USERNAME}")
     private String fromEmail;
 
     @Override

@@ -13,7 +13,7 @@ import java.math.BigDecimal;
 @Setter
 @Entity
 @Table(name = "booking_seats")
-@BatchSize(size = 20) // batch size chỉ có tác dụng khi đặt trên field là collection, nếu field không phải là collection thì đặt trên entity
+@BatchSize(size = 20)
 public class BookingSeat {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

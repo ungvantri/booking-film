@@ -1,0 +1,88 @@
+spring:
+  application:
+    name: booking-film
+
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: true
+
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 10MB
+
+  data:
+    redis:
+      timeout: 5000ms
+
+  mail:
+    host: smtp.gmail.com
+    port: 587
+    properties:
+      mail.smtp.auth: true
+      mail.smtp.starttls.enable: true
+      mail.smtp.starttls.required: true
+
+  elasticsearch:
+    uris: ${ELASTICSEARCH_URIS:http://localhost:9200}
+    connection-timeout: 5s
+    socket-timeout: 10s
+
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092,localhost:9093,localhost:9094}
+    producer:
+      retries: 3
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JacksonJsonSerializer
+      properties:
+        linger.ms: 5
+    consumer:
+      group-id: booking-film-es-sync-group
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      max-poll-records: 50
+      fetch-min-size: 1024
+      key-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      properties:
+        "[spring.deserializer.key.delegate.class]": org.apache.kafka.common.serialization.StringDeserializer
+        "[spring.deserializer.value.delegate.class]": org.springframework.kafka.support.serializer.JacksonJsonDeserializer
+        "[spring.json.trusted.packages]": com.example.booking_film.*
+        "[spring.json.use.type.headers]": false
+        "[spring.json.value.default.type]": com.example.booking_film.dto.event.MovieSyncPayload
+    listener:
+      concurrency: 3
+
+resilience4j:
+  retry:
+    instances:
+      emailRetry:
+        max-attempts: 3
+        wait-duration: 3000ms
+        retry-exceptions:
+          - java.lang.Exception
+        ignore-exceptions:
+          - com.example.booking_film.customexception.ResourceNotFoundException
+
+vnpay:
+  version: 2.1.0
+  command: pay
+  locale: vn
+  currcode: VND
+
+app:
+  kafka:
+    topics:
+      movie-sync: movie-sync-events
+  elasticsearch:
+    sync-on-startup: true
+  outbox:
+    retention-days: 7
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    url: /openapi.yaml
+    disable-swagger-default-url: true

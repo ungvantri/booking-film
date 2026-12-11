@@ -14,7 +14,7 @@ public class OutboxCleanupScheduler {
 
     private final OutboxEventRepository outboxEventRepository;
 
-    @Value("${app.outbox.retention-days:7}")
+    @Value("${app.outbox.retention-days}")
     private int retentionDays;
 
     @Scheduled(cron = "0 0 3 * * *")

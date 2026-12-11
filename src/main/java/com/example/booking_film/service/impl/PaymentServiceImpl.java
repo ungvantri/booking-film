@@ -42,7 +42,7 @@ public class PaymentServiceImpl implements PaymentService {
     @Value("${vnpay.command}")
     private String vnp_Command;
 
-    @Value("${vnpay.tmn-code}")
+    @Value("${VNPAY_TMN_CODE}")
     private String vnp_TmnCode;
 
     @Value("${vnpay.locale}")
@@ -51,13 +51,13 @@ public class PaymentServiceImpl implements PaymentService {
     @Value("${vnpay.currcode}")
     private String vnp_CurrCode;
 
-    @Value("${vnpay.return-url}")
+    @Value("${VNPAY_RETURN_URL}")
     private String vnp_ReturnUrl;
 
-    @Value("${vnpay.hash-secret}")
+    @Value("${VNPAY_HASH_SECRET}")
     private String hashSecret;
 
-    @Value("${vnpay.pay-url}")
+    @Value("${VNPAY_PAY_URL}")
     private String payUrl;
 
     @Autowired

@@ -5,7 +5,7 @@ services:
     restart: always
     environment:
       MYSQL_DATABASE: booking_film
-      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:-123456}
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD}
     command:
       - --server-id=184054
       - --log-bin=mysql-bin
@@ -212,12 +212,12 @@ services:
       STATUS_STORAGE_REPLICATION_FACTOR: 3
       CONNECT_CONFIG_PROVIDERS: env
       CONNECT_CONFIG_PROVIDERS_ENV_CLASS: org.apache.kafka.common.config.provider.EnvVarConfigProvider
-      DB_PASSWORD: ${DB_PASSWORD:-123456}
+      DB_PASSWORD: ${DB_PASSWORD}
     networks:
       - booking-net
 
   app:
-    image: ungvantri91/booking-film:${IMAGE_TAG:-latest}
+    image: ungvantri91/booking-film:${IMAGE_TAG}
     build:
       context: .
       dockerfile: Dockerfile
@@ -243,9 +243,8 @@ services:
     environment:
       - SPRING_DATASOURCE_URL=jdbc:mysql://mysql:3306/booking_film?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Ho_Chi_Minh
       - SPRING_DATASOURCE_USERNAME=root
-      - SPRING_DATASOURCE_PASSWORD=${DB_PASSWORD:-123456}
-      - REDIS_HOST=redis
-      - REDIS_PORT=6379
+      - SPRING_DATASOURCE_PASSWORD=${DB_PASSWORD}
+      - SPRING_DATA_REDIS_HOST=redis
       - ELASTICSEARCH_URIS=http://elasticsearch:9200
       - KAFKA_BOOTSTRAP_SERVERS=kafka-1:29092,kafka-2:29092,kafka-3:29092
     networks:

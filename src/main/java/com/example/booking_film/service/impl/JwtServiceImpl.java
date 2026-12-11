@@ -22,7 +22,7 @@ import java.util.stream.Collectors;
 
 @Service
 public class JwtServiceImpl implements JwtService {
-    @Value("${jwt.key}")
+    @Value("${JWT_KEY}")
     private String key;
 
     @Override
