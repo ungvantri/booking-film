@@ -1,18 +1,21 @@
 <div align="center">
 
 # 🎬 CINEBOOK API - CINEMA TICKET BOOKING SYSTEM
-### *Hệ Thống Đặt Vé Xem Phim Phân Tán, Thời Gian Thực & Thanh Toán Trực Tuyến*
+### *Hệ Thống Đặt Vé Xem Phim Phân Tán, Tìm Kiếm Toàn Văn & Đồng Bộ Sự Kiện Thời Gian Thực*
 
 [![Java 21](https://img.shields.io/badge/Java-21-orange.svg?style=flat-square&logo=openjdk)](https://www.oracle.com/java/)
 [![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.1.0-brightgreen.svg?style=flat-square&logo=springboot)](https://spring.io/projects/spring-boot)
 [![MySQL](https://img.shields.io/badge/MySQL-8.0-blue.svg?style=flat-square&logo=mysql)](https://www.mysql.com/)
 [![Redis](https://img.shields.io/badge/Redis-7.2-red.svg?style=flat-square&logo=redis)](https://redis.io/)
+[![Elasticsearch](https://img.shields.io/badge/Elasticsearch-9.4-005571.svg?style=flat-square&logo=elasticsearch)](https://www.elastic.co/)
+[![Apache Kafka](https://img.shields.io/badge/Apache%20Kafka-3.9%20KRaft-231F20.svg?style=flat-square&logo=apachekafka)](https://kafka.apache.org/)
+[![Debezium](https://img.shields.io/badge/Debezium-2.7%20CDC-green.svg?style=flat-square)](https://debezium.io/)
 [![Docker](https://img.shields.io/badge/Docker-Enabled-2496ED.svg?style=flat-square&logo=docker)](https://www.docker.com/)
 [![GitHub Actions](https://img.shields.io/badge/CI%2FCD-GitHub%20Actions-2088FF.svg?style=flat-square&logo=githubactions)](https://github.com/features/actions)
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](LICENSE)
 
 <p align="center">
-  <b>CineBook</b> là hệ thống Backend chuyên nghiệp giải quyết bài toán đặt vé xem phim quy mô lớn với tính năng khóa ghế đồng thời (distributed locking), cập nhật trạng thái ghế theo thời gian thực (WebSocket), tích hợp cổng thanh toán VNPay (HMAC-SHA512) và pipeline CI/CD tự động hóa 100%.
+  <b>CineBook</b> là hệ thống Backend xây dựng bằng Java 21 &amp; Spring Boot 4.1.0, giải quyết các bài toán hệ thống phân tán thực tế: khóa ghế đồng thời bằng Redis, cập nhật ghế thời gian thực qua WebSocket/STOMP, tìm kiếm phim toàn văn tiếng Việt trên Elasticsearch, đồng bộ dữ liệu MySQL → Elasticsearch theo kiến trúc Transactional Outbox + Debezium CDC + cụm Kafka 3 Broker (KRaft) với Non-Blocking Retry, thanh toán VNPay HMAC-SHA512 và CI/CD tự động rollback lên AWS EC2.
 </p>
 
 </div>
@@ -20,84 +23,80 @@
 ---
 
 ## 📌 MỤC LỤC
-1. [Điểm Nổi Bật Về Kỹ Thuật (Key Technical Highlights)](#-điểm-nổi-bật-về-kỹ-thuật)
-2. [Kiến Trúc Hệ Thống (System Architecture)](#-kiến-trúc-hệ-thống)
-3. [Công Nghệ & Công Cụ Sử Dụng (Tech Stack)](#-công-nghệ--công-cụ-sử-dụng)
-4. [Mô Hình Dữ Liệu & ERD (Data Modeling)](#-mô-hình-dữ-liệu)
-5. [Tập Lệnh RESTful API (API Endpoints)](#-tập-lệnh-restful-api)
-6. [Chiến Lược Kiểm Thử (Testing Strategy)](#-chiến-lược-kiểm-thử)
-7. [Hạ Tầng & Tự Động Hóa CI/CD (DevOps)](#-hạ-tầng--tự-động-hóa-cicd)
-8. [Hướng Dẫn Cài Đặt & Khởi Chạy (Quick Start)](#-hướng-dẫn-cài-đặt--khởi-chạy)
+1. [Điểm Nổi Bật Về Kỹ Thuật](#-điểm-nổi-bật-về-kỹ-thuật)
+2. [Kiến Trúc Hệ Thống & Luồng Đồng Bộ](#-kiến-trúc-hệ-thống--luồng-đồng-bộ)
+3. [Công Nghệ & Công Cụ Sử Dụng](#-công-nghệ--công-cụ-sử-dụng)
+4. [Mô Hình Dữ Liệu](#-mô-hình-dữ-liệu)
+5. [Tập Lệnh RESTful API](#-tập-lệnh-restful-api)
+6. [Chiến Lược Kiểm Thử](#-chiến-lược-kiểm-thử)
+7. [Hạ Tầng Docker & CI/CD Auto-Rollback](#-hạ-tầng-docker--cicd-auto-rollback)
+8. [Hướng Dẫn Cài Đặt & Khởi Chạy](#-hướng-dẫn-cài-đặt--khởi-chạy)
 9. [Bảo Mật & Best Practices](#-bảo-mật--best-practices)
 
 ---
 
 ## 🚀 ĐIỂM NỔI BẬT VỀ KỸ THUẬT
 
-Dự án không dừng lại ở mức ứng dụng CRUD cơ bản mà tập trung xử lý các bài toán kỹ thuật phức tạp thường gặp trong các hệ thống phân tán thực tế:
+### 1. Tìm Kiếm Phim Tiếng Việt & Xếp Hạng Độ Liên Quan (Elasticsearch 9.4)
+- Cấu hình analyzer riêng [`movie-settings.json`](src/main/resources/elasticsearch/movie-settings.json) (`vietnamese_analyzer`: `standard` + `lowercase` + `asciifolding`), hỗ trợ tìm kiếm có dấu/không dấu tiếng Việt.
+- Tài liệu [`MovieDocument`](src/main/java/com/example/booking_film/document/MovieDocument.java) chỉ đánh index các trường phục vụ tìm kiếm & lọc (`title`, `description`, `director`, `cast`, `genreNames`, `status`), đặt `index = false` cho các trường còn lại để tiết kiệm tài nguyên.
+- Truy vấn động [`MovieSearchRepositoryCustomImpl`](src/main/java/com/example/booking_film/repository/impl/MovieSearchRepositoryCustomImpl.java) dùng `BoolQuery` + `multiMatch` với `fuzziness("AUTO")` (chịu lỗi gõ sai), trọng số ưu tiên (`title^3`, `director^2`, `cast^2`, `genreNames^2`, `description`), lọc `status` bằng `filter` (tận dụng filter cache) và ưu tiên `_score` giảm dần trước khi dùng trường sắp xếp phụ (`title.keyword`, `releaseDate`, `rating`, `duration`, `createdAt`).
 
-### 1. Xử Lý Tranh Chấp Ghế Đồng Thời (Distributed Seat Locking & Concurrency Control)
-- **Vấn đề:** Khi có hàng ngàn người dùng cùng bấm đặt một ghế VIP tại cùng một thời điểm mở bán phim bom tấn, hiện tượng race condition có thể dẫn đến **Double-Booking** (bán trùng ghế).
-- **Giải pháp:**
-  - Áp dụng kỹ thuật **Redis `SETNX` (atomic lock)** với thời gian giữ chỗ mặc định 15 phút (`900s`).
-  - Tích hợp cơ chế **Automatic Rollback**: Nếu việc giữ một chuỗi ghế thất bại ở bất kỳ ghế nào, hệ thống tự động giải phóng toàn bộ các ghế đã được lock trước đó, đảm bảo tính nguyên tử (**Atomicity**).
-  - Tự động hết hạn và nhả ghế khi đơn hàng quá thời gian chờ thanh toán.
+### 2. Đồng Bộ Event-Driven: Transactional Outbox + Debezium CDC + Kafka 3 Broker + Non-Blocking Retry
+- **Chống lỗi Dual-Write & Sự kiện ma:** Thay vì ghi song song DB và Kafka, mọi thao tác thêm/sửa/xóa phim trong [`MovieServiceImpl`](src/main/java/com/example/booking_film/service/impl/MovieServiceImpl.java) và cập nhật tên thể loại trong [`GenreServiceImpl`](src/main/java/com/example/booking_film/service/impl/GenreServiceImpl.java) ghi trực tiếp bản ghi vào bảng `outbox_events` ([`OutboxEvent`](src/main/java/com/example/booking_film/entity/OutboxEvent.java)) **trong cùng `@Transactional` với MySQL**.
+- **Debezium CDC & Outbox Event Router:** Debezium MySQL Connector ([`register-mysql-outbox-connector.json`](debezium/register-mysql-outbox-connector.json)) đọc MySQL Binlog (`ROW` / `FULL`), bỏ qua `UPDATE` và `DELETE` (`skipped.operations: u,d`), dùng SMT `io.debezium.transforms.outbox.EventRouter` định tuyến trực tiếp sự kiện sang topic `movie-sync-events` với key là `movieId`.
+- **Cụm Kafka 3 Broker (KRaft) & Non-Blocking Retry:**
+  - Topic `movie-sync-events` cấu hình **3 partitions, 3 replicas, `min.insync.replicas = 2`** ([`KafkaTopicConfig`](src/main/java/com/example/booking_film/config/KafkaTopicConfig.java)), chịu lỗi khi 1 broker ngừng hoạt động.
+  - Consumer [`MovieSyncConsumer`](src/main/java/com/example/booking_film/consumer/MovieSyncConsumer.java) dùng `@RetryableTopic` (4 lần thử với `@BackOff` `5s → 10s → 20s`, `concurrency = 3`, `ack-mode = batch`, `ErrorHandlingDeserializer`), phân loại lỗi không thể retry (`DeserializationException`, `IllegalArgumentException`, `NullPointerException`, `NonTransientDataAccessException`, `MappingException`, [`NonRetryableSyncException`](src/main/java/com/example/booking_film/customexception/NonRetryableSyncException.java) cho lỗi Elasticsearch `4xx` trừ `429`) tách riêng khỏi lỗi hạ tầng tạm thời (`5xx`, timeout, rớt mạng).
+- **Initial Sync, Reindex & Dọn dẹp Outbox:** Tự động nạp dữ liệu phim từ MySQL nếu index Elasticsearch trống lúc khởi động ([`BookingFilmApplication`](src/main/java/com/example/booking_film/BookingFilmApplication.java)), cung cấp API `POST /api/movies/reindex` cho Admin và job [`OutboxCleanupScheduler`](src/main/java/com/example/booking_film/scheduler/OutboxCleanupScheduler.java) dọn các bản ghi `outbox_events` cũ lúc 03:00 sáng mỗi ngày.
 
-### 2. Đồng Bộ Trạng Thái Ghế Thời Gian Thực (Realtime WebSocket / STOMP)
-- Tích hợp **Spring WebSocket + STOMP Messaging**.
-- Khi một khách hàng giữ ghế hoặc hủy vé thành công, hệ thống broadcast sự kiện qua topic `/topic/showtimes/{showtimeId}/seats`. Toàn bộ người dùng đang mở sơ đồ ghế của phòng chiếu đó sẽ thấy trạng thái ghế chuyển đổi ngay lập tức trên UI mà không cần tải lại trang.
+### 3. Xử Lý Tranh Chấp Ghế Đồng Thời (Redis Distributed Lock)
+- Áp dụng **Redis `SETNX` (atomic lock)** giữ chỗ ghế trong 15 phút (`900s`), kèm **Automatic Rollback** giải phóng toàn bộ ghế đã giữ nếu có bất kỳ ghế nào trong danh sách bị tranh chấp.
+- Tự động nhả ghế khi đơn hàng hết hạn chờ thanh toán thông qua Redis Key Expiration Listener ([`RedisKeyExpiredListener`](src/main/java/com/example/booking_film/event/RedisKeyExpiredListener.java)).
 
-### 3. Cổng Thanh Toán VNPay & Cơ Chế Hoàn Tiền (Payment Gateway & Refund)
-- Tích hợp **VNPay Sandbox API** với chuẩn mã hóa toàn vẹn dữ liệu **HMAC-SHA512**.
-- Xử lý **IPN / Callback Webhook**: Xác minh chữ ký số, cập nhật trạng thái đơn vé, chuyển đổi trạng thái ghế sang `BOOKED`, và cập nhật số lượt sử dụng mã khuyến mãi.
-- Hỗ trợ API **Hoàn tiền (VNPay Refund)** với truy vấn bảo mật và kiểm tra quyền admin nghiêm ngặt.
+### 4. Đồng Bộ Trạng Thái Ghế Thời Gian Thực (WebSocket / STOMP)
+- Cấu hình tại [`WebSocketConfig`](src/main/java/com/example/booking_film/config/WebSocketConfig.java) (`/ws` hỗ trợ SockJS).
+- Broadcast thay đổi trạng thái ghế qua topic `/topic/showtimes/{showtimeId}/seats` để tất cả người dùng đang mở sơ đồ ghế thấy biến động tức thì.
 
-### 4. Giới Hạn Tần Suất Yêu Cầu (API Rate Limiting - Bucket4j)
-- Tích hợp thuật toán **Token Bucket** thông qua thư viện `Bucket4j` ở tầng Servlet Filter.
-- Phân luồng giới hạn theo IP:
-  - **Auth Plan:** `15 requests/phút` (chống Brute-Force Password & Spam đăng ký tài khoản).
-  - **General Plan:** `60 requests/phút` (chống DoS / Scraping dữ liệu rạp và phim).
-- Trả về mã lỗi HTTP `429 Too Many Requests` kèm header `Retry-After`.
-
-### 5. Xử Lý Bất Đồng Bộ & Khả Năng Tự Phục Hồi (Async & Resilience4j)
-- Gửi email xác nhận đặt vé định dạng HTML giàu nội dung qua `@Async` (Thread Pool riêng), không làm nghẽn luồng xử lý thanh toán chính.
-- Tích hợp **Resilience4j `@Retry`**: Tự động thử lại tối đa 3 lần với khoảng cách 3 giây khi gặp sự cố mạng tạm thời với SMTP server, đi kèm phương thức `fallback` an toàn.
-
-### 6. Đảm Bảo Tính Lũy Đẳng & Chống Xử Lý Trùng Lặp (Idempotency & State Guard)
-- **Vấn đề:** Trong môi trường mạng và hệ thống phân tán, các tín hiệu Webhook từ bên thứ ba (VNPay IPN/Callback) hoặc thao tác từ người dùng (như click đúp hủy vé, hoàn tiền) có thể bị gửi lặp lại nhiều lần. Nếu không có cơ chế xử lý lũy đẳng, hệ thống dễ rơi vào tình trạng **Double-Processing** (xử lý hóa đơn nhiều lần, hoàn tiền trùng, spam email, hoặc trừ/cộng sai số lượt ưu đãi).
-- **Giải pháp:**
-  - **Idempotent Webhook Consumer:** Áp dụng kỹ thuật kiểm tra trạng thái (*State Guard*) tại luồng tiếp nhận callback VNPay (`PaymentServiceImpl.vnpayCallback`). Nếu đơn vé đã ở trạng thái `PAID` hoặc thanh toán đã là `SUCCESS`, hệ thống lập tức bỏ qua và phản hồi ngay, đảm bảo không thực hiện lại các hiệu ứng phụ (side-effects) như cập nhật ghế hay gửi trùng email.
-  - **State Transition Guard:** Kiểm soát chặt chẽ máy trạng thái trước khi thực hiện các tác vụ nhạy cảm như hủy vé (`cancelBooking`) và hoàn tiền (`refundPayment`), chặn đứng các yêu cầu thao tác lặp lại trên vé hoặc khoản thanh toán đã hoàn tất xử lý.
-  - **Ràng Buộc Độc Nhất (Database Unique Constraint):** Áp dụng ràng buộc duy nhất `unique = true` cho quan hệ giữa `Payment` và `Booking`, ngăn chặn nguy cơ sinh nhiều bản ghi giao dịch cho cùng một đơn đặt vé.
+### 5. Thanh Toán VNPay, Idempotency & Resilience
+- **VNPay Sandbox & Refund:** Tạo URL thanh toán ký `HMAC-SHA512`, kiểm tra chữ ký callback, cập nhật trạng thái đơn vé/ghế và hỗ trợ hoàn tiền cho Admin.
+- **Idempotent Webhook & State Guard:** Bảo vệ luồng `vnpayCallback`, `cancelBooking`, `refundPayment` chống xử lý trùng lặp (*Double-Processing*), kết hợp ràng buộc duy nhất `Booking ↔ Payment`.
+- **Rate Limiting (Bucket4j) & Async Retry (Resilience4j):** Giới hạn tần suất request theo IP tại [`RateLimitFilter`](src/main/java/com/example/booking_film/ratelimit/RateLimitFilter.java) (trả `429` + `Retry-After`) và gửi email xác nhận bất đồng bộ qua `@Async` kết hợp Resilience4j `@Retry`.
 
 ---
 
-## 🏗 KIẾN TRÚC HỆ THỐNG
+## 🏗 KIẾN TRÚC HỆ THỐNG & LUỒNG ĐỒNG BỘ
 
+### Kiến trúc tổng thể
 ```mermaid
 flowchart TD
-    Client["Client / Frontend / Postman"] --> RateLimitFilter["Rate Limit Filter (Bucket4j)"]
-    RateLimitFilter --> SecurityFilter["Spring Security (JWT Filter)"]
-    SecurityFilter --> Controllers["REST Controllers"]
-    
-    subgraph "Core Business Layer"
-        Controllers --> Services["Services Layer"]
-        Services --> MapStruct["MapStruct Mappers"]
+    Client["Client / Nginx / Swagger"] --> RateLimit["RateLimitFilter (Bucket4j)"]
+    RateLimit --> Security["Spring Security (Stateless JWT)"]
+    Security --> Controllers["REST Controllers"]
+
+    subgraph Core["Spring Boot Core"]
+        Controllers --> Services["Business Services"]
         Services --> JPA["Spring Data JPA"]
-        Services --> RedisTemplate["Redis Template"]
+        Services --> RedisTpl["RedisTemplate (Lock & Cache)"]
+        Services --> ESQuery["MovieSearchRepositoryCustomImpl"]
         Services --> STOMP["STOMP WebSocket Broker"]
-        Services --> MailService["Async Mail Service (Resilience4j)"]
-        Services --> Cloudinary["Cloudinary CDN"]
+        Services --> Mail["Async Mail (Resilience4j)"]
     end
-    
-    subgraph "Data & External Systems"
-        JPA --> MySQL[("MySQL 8.0 Database")]
-        RedisTemplate --> Redis[("Redis 7.2 (Locking & Caching)")]
-        STOMP -.-> RealtimeClient["Subscribed Clients (/topic)"]
-        Services --> VNPay["VNPay Payment Gateway"]
-        MailService -.-> SMTP["Google Mail SMTP"]
-        Cloudinary -.-> CloudMedia["Cloudinary Storage"]
+
+    subgraph SyncPipeline["Event-Driven Sync Pipeline"]
+        JPA -->|"Same TX: INSERT outbox_events"| MySQL[("MySQL 8.0 + Binlog")]
+        MySQL -->|"CDC Binlog (Skip u,d)"| Debezium["Debezium Connect (EventRouter)"]
+        Debezium -->|"Key = movieId"| Kafka["Kafka Cluster (3 Brokers KRaft)"]
+        Kafka -->|"Non-Blocking Retry"| Consumer["MovieSyncConsumer"]
+        Consumer -->|"Index / Delete"| ES[("Elasticsearch 9.4")]
+        Consumer -->|"Clear Cache"| Redis[("Redis 7.2")]
     end
+
+    ESQuery --> ES
+    RedisTpl --> Redis
+    Services --> VNPay["VNPay Gateway"]
+    Services --> Cloudinary["Cloudinary CDN"]
+    Mail -.-> SMTP["Gmail SMTP"]
 ```
 
 ---
@@ -106,16 +105,15 @@ flowchart TD
 
 | Lĩnh vực | Công nghệ / Thư viện | Vai trò |
 | :--- | :--- | :--- |
-| **Core Framework** | **Java 21**, **Spring Boot 4.1.0** | Nền tảng phát triển ứng dụng hiệu năng cao |
-| **Security** | **Spring Security 6**, **OAuth2 Resource Server**, **Nimbus JOSE+JWT** | Xác thực phân quyền RBAC không trạng thái (Stateless), ký token HMAC-SHA512 |
-| **Database & ORM** | **MySQL 8.0**, **Spring Data JPA**, **Hibernate 7** | Lưu trữ quan hệ, quản lý giao dịch `@Transactional`, tự động migrate DDL |
-| **In-Memory & Cache** | **Redis 7.2**, **Spring Data Redis**, **Lettuce** | Quản lý khóa phân tán ghế (`SETNX`), timeout đơn hàng, cache dữ liệu |
-| **Realtime** | **Spring WebSocket**, **STOMP Protocol** | Đồng bộ trạng thái sơ đồ ghế theo thời gian thực |
-| **Third-Party Services**| **VNPay Sandbox**, **Cloudinary HTTP44**, **JavaMailSender** | Thanh toán trực tuyến, CDN lưu trữ poster, gửi email xác nhận đặt vé |
-| **Resilience & Protection** | **Bucket4j 8.10**, **Resilience4j 2.2** | Rate limiting chống DDoS/Brute-Force, Retry pattern khi gửi email |
-| **Code Generation** | **Lombok**, **MapStruct 1.5** | Giảm boilerplate code, mapping Entity-DTO hiệu năng cao tại compile-time |
-| **Testing** | **JUnit 5**, **Mockito**, **Testcontainers (MySQL)** | 100% tự động hóa Unit Test và Integration Test với container Docker thật |
-| **DevOps & CI/CD** | **Docker**, **Docker Compose**, **GitHub Actions** | Multi-stage build, containerization, tự động test và deploy qua SSH |
+| **Core Framework** | **Java 21**, **Spring Boot 4.1.0** | Nền tảng ứng dụng REST API hiệu năng cao |
+| **Database & ORM** | **MySQL 8.0**, **Spring Data JPA**, **Hibernate** | Lưu trữ quan hệ, `@Transactional`, Binlog CDC |
+| **Search Engine** | **Elasticsearch 9.4.2**, **Spring Data Elasticsearch** | Tìm kiếm toàn văn tiếng Việt, fuzzy matching & scoring |
+| **Messaging & CDC** | **Apache Kafka 3.9.2 (KRaft 3 Brokers)**, **Debezium 2.7.3** | Transactional Outbox Event Router & Non-blocking Retry |
+| **Cache & Locking** | **Redis 7.2**, **Spring Data Redis**, **Lettuce** | Distributed Lock giữ ghế, Cache (`movies_filter`, `showtimes`...) |
+| **Realtime** | **Spring WebSocket**, **STOMP + SockJS** | Cập nhật sơ đồ ghế trực tiếp |
+| **Security & Docs** | **Spring Security**, **OAuth2 Resource Server (JWT)**, **Springdoc OpenAPI 3.2.1** | Xác thực RBAC (`ADMIN`, `STAFF`, `CUSTOMER`) & Swagger UI |
+| **Resilience & 3P** | **Bucket4j 8.10**, **Resilience4j 2.2**, **VNPay**, **Cloudinary**, **JavaMail** | Rate limit, Retry SMTP, thanh toán & lưu trữ poster |
+| **Testing & DevOps** | **JUnit 5**, **Mockito**, **Testcontainers (MySQL)**, **Docker Compose**, **GitHub Actions** | Unit/Integration tests, CI/CD tự động deploy & rollback |
 
 ---
 
@@ -149,7 +147,15 @@ erDiagram
         String title
         Integer duration
         String age_rating "P | C13 | C16 | C18"
-        String status "NOW_SHOWING | UPCOMING"
+        String status "COMING_SOON | NOW_SHOWING | ENDED"
+    }
+    OUTBOX_EVENTS {
+        String id PK
+        String aggregate_type "movie"
+        String aggregate_id
+        String event_type "UPSERT | DELETE"
+        JSON payload
+        DateTime created_at
     }
     SHOWTIMES {
         Long id PK
@@ -157,7 +163,7 @@ erDiagram
         Long room_id FK
         DateTime start_time
         DateTime end_time
-        Decimal price
+        Decimal base_price
     }
     BOOKINGS {
         Long id PK
@@ -165,7 +171,7 @@ erDiagram
         Long user_id FK
         Long showtime_id FK
         Decimal total_amount
-        String status "PENDING | PAID | CANCELLED"
+        String status "PENDING | PAID | CANCELLED | EXPIRED"
     }
     PAYMENTS {
         Long id PK
@@ -179,151 +185,102 @@ erDiagram
 
 ## 📡 TẬP LỆNH RESTFUL API
 
-> **📘 Tài liệu API tập trung (Swagger UI & OpenAPI 3.0.3):**
+> **📘 Tài liệu API (Swagger UI & OpenAPI 3.0.3):**
 > - **Swagger UI:** `http://localhost:8080/swagger-ui/index.html`
-> - **File đặc tả tập trung:** [`src/main/resources/static/openapi.yaml`](src/main/resources/static/openapi.yaml) (phục vụ tại `http://localhost:8080/openapi.yaml`)
-> - Để thử nghiệm các API yêu cầu xác thực trên Swagger UI, gọi `POST /api/auth/login` lấy `accessToken`, nhấn **Authorize** và dán token vào `bearerAuth`.
+> - **File đặc tả:** [`src/main/resources/static/openapi.yaml`](src/main/resources/static/openapi.yaml) (phục vụ tại `/openapi.yaml`)
+> - Khi thử các API cần xác thực trên Swagger UI, gọi `POST /api/auth/login` lấy `accessToken`, nhấn **Authorize** và dán vào `bearerAuth`.
 
-Tất cả các API đều tuân thủ chuẩn phản hồi thống nhất:
+Tất cả API đều trả về chuẩn [`ApiResponse`](src/main/java/com/example/booking_film/dto/response/ApiResponse.java):
 ```json
 {
   "success": true,
   "message": "Thông điệp thành công",
   "data": { ... },
   "errors": null,
-  "timestamp": "2026-10-25T14:00:00"
+  "timestamp": "2026-12-14T20:00:00"
 }
 ```
 
 ### 1. Xác thực & Tài khoản (`/api/auth`, `/api/users`)
 - `POST /api/auth/register` : Đăng ký tài khoản khách hàng mới.
-- `POST /api/auth/login` : Đăng nhập xác thực, trả về `accessToken` và `refreshToken`.
-- `POST /api/auth/refresh` : Cấp mới Access Token thông qua Refresh Token hợp lệ.
-- `GET /api/users/me` : Lấy thông tin cá nhân của tài khoản đang đăng nhập.
-- `PUT /api/users/me` : Cập nhật họ tên, số điện thoại, ngày sinh.
-- `PUT /api/users/me/password` : Đổi mật khẩu tài khoản.
-- `GET /api/users` *(Admin)* : Xem danh sách người dùng trong hệ thống.
-- `PUT /api/users/{id}/status` *(Admin)* : Khóa hoặc mở khóa tài khoản.
+- `POST /api/auth/login` : Đăng nhập, trả về `accessToken`, `refreshToken` và thông tin `user`.
+- `POST /api/auth/refresh` : Cấp lại `accessToken` từ `refreshToken`.
+- `GET /api/users/me` / `PUT /api/users/me` / `PUT /api/users/me/password` : Xem, cập nhật hồ sơ và đổi mật khẩu cá nhân.
+- `GET /api/users`, `GET /api/users/{id}`, `PUT /api/users/{id}/role`, `PUT /api/users/{id}/status`, `DELETE /api/users/{id}` *(Admin)* : Quản trị tài khoản và phân quyền.
 
-### 2. Quản lý Phim & Thể loại (`/api/movies`, `/api/genres`)
-- `GET /api/genres` : Xem danh sách toàn bộ thể loại phim (Công khai).
-- `POST /api/genres` *(Admin)* : Tạo thể loại mới.
-- `PUT /api/genres/{id}` *(Admin)* : Chỉnh sửa tên thể loại.
-- `DELETE /api/genres/{id}` *(Admin)* : Xóa thể loại (bảo vệ toàn vẹn nếu phim đang dùng).
-- `GET /api/movies` : Tìm kiếm & phân trang phim theo trạng thái (`NOW_SHOWING`, `UPCOMING`).
-- `POST /api/movies` *(Admin)* : Thêm phim mới (hỗ trợ upload poster lên Cloudinary).
-- `DELETE /api/movies/{id}` *(Admin)* : Xóa phim.
+### 2. Phim & Thể loại (`/api/movies`, `/api/genres`)
+- `GET /api/genres` : Lấy danh sách thể loại phim.
+- `POST /api/genres`, `PUT /api/genres/{id}`, `DELETE /api/genres/{id}` *(Admin)* : Quản lý thể loại (`updateGenre` đồng bộ lại các phim liên quan qua Outbox).
+- `GET /api/movies` : Tìm kiếm toàn văn trên Elasticsearch (`search`, `status`: `COMING_SOON` | `NOW_SHOWING` | `ENDED`, `page`, `size`, `sortBy`, `direction`).
+- `GET /api/movies/now-showing`, `GET /api/movies/coming-soon`, `GET /api/movies/{id}`, `GET /api/movies/{id}/showtimes` : Xem phim theo trạng thái, chi tiết phim và lịch chiếu gom theo rạp.
+- `POST /api/movies`, `PUT /api/movies/{id}`, `DELETE /api/movies/{id}`, `PUT /api/movies/{id}/poster`, `POST /api/movies/reindex` *(Admin)* : Quản trị phim, upload poster Cloudinary và đồng bộ lại toàn bộ phim sang Elasticsearch.
 
-### 3. Rạp chiếu & Phòng chiếu (`/api/cinemas`, `/api/rooms`)
-- `GET /api/cinemas` : Lấy danh sách rạp theo thành phố (`city`).
-- `GET /api/cinemas/{id}` : Chi tiết rạp chiếu phim.
-- `POST /api/cinemas` *(Admin)* : Tạo rạp chiếu mới.
-- `DELETE /api/cinemas/{id}` *(Admin)* : Xóa rạp (chặn xóa nếu rạp đang có phòng hoạt động).
-- `POST /api/rooms` *(Admin)* : Tạo phòng chiếu cho rạp.
+### 3. Rạp, Phòng, Suất chiếu & Ghế (`/api/cinemas`, `/api/rooms`, `/api/showtimes`, `/api/seats`)
+- `GET /api/cinemas`, `GET /api/cinemas/{id}`, `POST /api/cinemas`, `PUT /api/cinemas/{id}`, `DELETE /api/cinemas/{id}` : Quản lý và tra cứu rạp theo `city`.
+- `POST /api/cinemas/{cinemaId}/rooms`, `GET /api/cinemas/{cinemaId}/rooms`, `PUT /api/rooms/{id}`, `DELETE /api/rooms/{id}` : Quản lý phòng chiếu.
+- `GET /api/showtimes`, `GET /api/showtimes/{id}`, `GET /api/showtimes/{id}/seats` : Tra cứu suất chiếu và lấy sơ đồ ghế (`AVAILABLE`, `HELD`, `BOOKED`).
+- `POST /api/showtimes`, `PUT /api/showtimes/{id}`, `DELETE /api/showtimes/{id}` *(Admin)* : Tạo/cập nhật/hủy suất chiếu.
+- `POST /api/seats/hold` *(Authenticated)* & `WS /ws` : Phát sự kiện cập nhật trạng thái ghế realtime qua STOMP.
 
-### 4. Suất chiếu & Ghế (`/api/showtimes`, `/api/seats`)
-- `GET /api/showtimes` : Tra cứu lịch chiếu theo phim, rạp hoặc ngày.
-- `POST /api/showtimes` *(Admin)* : Tạo suất chiếu và tự động khởi tạo sơ đồ ghế tương ứng.
-- `GET /api/seats/showtimes/{showtimeId}` : Lấy sơ đồ ghế kèm trạng thái (`AVAILABLE`, `HOLD`, `BOOKED`).
-- `WS /ws` : Kết nối WebSocket STOMP nhận thông báo cập nhật ghế trực tiếp.
-
-### 5. Đặt vé & Khuyến mãi (`/api/bookings`, `/api/promotions`)
-- `POST /api/bookings` *(Authenticated)* : Đặt giữ ghế với Redis Distributed Lock trong 15 phút.
-- `GET /api/bookings/me` *(Authenticated)* : Lịch sử đặt vé cá nhân.
-- `PUT /api/bookings/{id}/cancel` *(Authenticated)* : Hủy đơn đặt vé khi chưa thanh toán.
-- `POST /api/promotions/validate` : Kiểm tra tính hợp lệ và giá trị giảm của mã khuyến mãi.
-- `POST /api/promotions` *(Admin)* : Tạo chiến dịch mã giảm giá mới.
-
-### 6. Thanh toán VNPay (`/api/payments`)
-- `POST /api/payments` : Khởi tạo giao dịch VNPay, tạo URL chuyển hướng thanh toán bảo mật.
-- `GET /api/payments/vnpay/callback` : Xử lý phản hồi tự động từ VNPay IPN/Webhook.
-- `POST /api/payments/{id}/refund` *(Admin)* : Hoàn tiền giao dịch VNPay thành công.
+### 4. Đặt vé, Khuyến mãi & Thanh toán (`/api/bookings`, `/api/promotions`, `/api/payments`)
+- `POST /api/bookings` *(Authenticated)* : Đặt vé & khóa ghế bằng Redis Distributed Lock trong 15 phút.
+- `GET /api/bookings/me`, `GET /api/bookings/{id}`, `PUT /api/bookings/{id}/cancel` *(Authenticated)* : Xem lịch sử, chi tiết và hủy vé chưa thanh toán.
+- `GET /api/bookings`, `GET /api/bookings/code/{bookingCode}`, `PUT /api/bookings/{id}/checkin` *(Staff / Admin)* : Tra cứu và check-in vé tại rạp.
+- `GET /api/promotions/active`, `POST /api/promotions/apply` : Xem và áp dụng mã khuyến mãi.
+- `POST /api/payments` *(Authenticated)* : Tạo giao dịch thanh toán VNPay và nhận `redirectUrl`.
+- `GET /api/payments/vnpay/callback` : Callback xác thực chữ ký `HMAC-SHA512` từ VNPay.
+- `POST /api/payments/{id}/refund` *(Admin)* : Hoàn tiền giao dịch VNPay.
 
 ---
 
 ## 🧪 CHIẾN LƯỢC KIỂM THỬ
 
-Hệ thống được trang bị bộ kiểm thử tự động toàn diện, phân tách rõ ràng giữa **Unit Test** và **Integration Test**:
-
 ```
-src/test/java/com/example/booking_film/
-├── service/                   # Unit Tests: Mockito + JUnit 5
-│   ├── AuthServiceImplTest.java
-│   ├── CinemaServiceImplTest.java
-│   ├── GenreServiceImplTest.java
-│   ├── PromotionServiceImplTest.java
-│   └── UserServiceImplTest.java
-├── util/                      # Unit Tests thuật toán mã hóa & grouping
-│   ├── HmacUtilTest.java
-│   └── ShowtimeUtilTest.java
-├── ratelimit/                 # Unit Tests Rate Limit Token Bucket
-│   └── RateLimitTest.java
-└── integration/               # Integration Tests: Testcontainers + Real MySQL
-    ├── BaseIntegrationTest.java
-    ├── DockerAvailableCondition.java
-    ├── AuthIntegrationTest.java
-    ├── CinemaIntegrationTest.java
-    └── GenreIntegrationTest.java
+src/test/
+├── resources/application.properties       # Tắt initial sync ES & Kafka listener khi test
+└── java/com/example/booking_film/
+    ├── BookingFilmApplicationTests.java   # Smoke test context + Swagger/OpenAPI endpoints
+    ├── service/                           # Unit Tests (Mockito + JUnit 5)
+    │   ├── AuthServiceImplTest.java
+    │   ├── CinemaServiceImplTest.java
+    │   ├── GenreServiceImplTest.java
+    │   ├── PromotionServiceImplTest.java
+    │   └── UserServiceImplTest.java
+    ├── util/
+    │   ├── HmacUtilTest.java
+    │   └── ShowtimeUtilTest.java
+    ├── ratelimit/
+    │   └── RateLimitTest.java
+    └── integration/                       # Integration Tests (Testcontainers MySQL 8.0)
+        ├── BaseIntegrationTest.java
+        ├── DockerAvailableCondition.java  # Tự skip an toàn nếu môi trường không có Docker
+        ├── AuthIntegrationTest.java
+        ├── CinemaIntegrationTest.java
+        ├── GenreIntegrationTest.java
+        └── SwaggerIntegrationTest.java
 ```
-
-### 1. Unit Tests (41 tests - 100% Passing)
-- Sử dụng **JUnit 5** và **Mockito** để kiểm thử logic nghiệp vụ cô lập.
-- Mocking triệt để tầng dữ liệu, kiểm tra các luồng nghiệp vụ: mã hóa mật khẩu, kiểm tra trùng lặp email, tính toán giảm giá phần trăm/cố định, xử lý logic rạp và phòng chiếu, kiểm tra checksum HMAC-SHA512.
-
-### 2. Integration Tests với Testcontainers (20 tests)
-- **Không dùng MockMvc đơn thuần:** Sử dụng **Testcontainers** khởi tạo container **MySQL 8.0 thật** trong môi trường Docker.
-- Sử dụng `TestRestTemplate` gửi request HTTP thực tế đi qua toàn bộ pipeline: `RateLimitFilter` -> `SecurityFilter` -> `DispatcherServlet` -> `Controller` -> `Service` -> `Hibernate DDL/JPA` -> **MySQL Container**.
-- Tích hợp lớp [`DockerAvailableCondition`](file:///d:/booking-film/src/test/java/com/example/booking_film/integration/DockerAvailableCondition.java): Tự động phát hiện môi trường Docker. Nếu Docker chưa chạy, test sẽ được tự động **Skip an toàn** để không làm gãy tiến trình build CI.
 
 ### Lệnh chạy kiểm thử:
 ```bash
-# 1. Chạy tất cả Unit Test (không cần Docker)
-./mvnw test -Dtest=*Test
+# Chạy toàn bộ test suite (Unit + Integration với Testcontainers)
+mvn test
 
-# 2. Chạy toàn bộ Integration Test với Testcontainers (cần bật Docker)
-./mvnw test -Dtest=*IntegrationTest
+# Chỉ chạy Unit Test
+mvn test -Dtest="*Test"
 
-# 3. Chạy toàn bộ test suite
-./mvnw test
+# Chỉ chạy Integration Test (cần bật Docker)
+mvn test -Dtest="*IntegrationTest"
 ```
 
 ---
 
-## ⚙️ HẠ TẦNG & TỰ ĐỘNG HÓA CI/CD
+## ⚙️ HẠ TẦNG DOCKER & CI/CD AUTO-ROLLBACK
 
-Toàn bộ quy trình từ đóng gói, kiểm thử đến triển khai được tự động hóa thông qua **GitHub Actions** và **Docker Compose**:
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Dev as Developer
-    participant Git as GitHub Repo
-    participant CI as GitHub Actions (CI)
-    participant Hub as DockerHub Registry
-    participant CD as GitHub Actions (CD)
-    participant VPS as Production Server
-
-    Dev->>Git: git push origin main
-    Git->>CI: Trigger CI Pipeline
-    activate CI
-    CI->>CI: 1. Build check (Maven compile)
-    CI->>CI: 2. Run automated tests (mvn test)
-    CI->>Hub: 3. Build & push Docker image (:latest & :sha)
-    deactivate CI
-    
-    Hub-->>CD: Trigger CD Workflow (workflow_run)
-    activate CD
-    CD->>VPS: 1. Copy docker-compose.yaml qua SCP
-    CD->>VPS: 2. SSH command: docker compose pull app
-    CD->>VPS: 3. SSH command: docker compose up -d (Rolling update)
-    CD->>VPS: 4. Clean dangling images
-    deactivate CD
-    VPS-->>Dev: Hệ thống cập nhật phiên bản mới thành công!
-```
-
-- **[Dockerfile](file:///d:/booking-film/Dockerfile):** Multi-stage build (Maven 3.9 Eclipse Temurin 21 -> JRE 21 Runtime), non-root user `spring:spring`, tối ưu cờ RAM container `-XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0`.
-- **[docker-compose.yaml](file:///d:/booking-film/docker-compose.yaml):** Quản lý đồng bộ 3 container `mysql:8.0`, `redis:7.2-alpine`, và `app` với cơ chế `condition: service_healthy` đảm bảo Spring Boot chỉ khởi động khi database đã sẵn sàng nhận kết nối.
-- **[ci.yml](file:///d:/booking-film/.github/workflows/ci.yml) & [cd.yml](file:///d:/booking-film/.github/workflows/cd.yml):** Tự động hóa CI/CD khép kín, an toàn với secret quản lý qua GitHub Secrets.
+- **[`Dockerfile`](Dockerfile):** Multi-stage build (Maven + Eclipse Temurin 21 → JRE 21 Alpine), chạy bằng non-root user `spring:spring`, tối ưu bộ nhớ container (`-XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0`).
+- **[`docker-compose.yaml`](docker-compose.yaml):** Khởi chạy đồng bộ toàn bộ stack trên mạng `booking-net` gồm: `mysql:8.0` (bật binlog CDC), `redis:7.2-alpine`, `elasticsearch:9.4.2`, cụm 3 broker `apache/kafka:3.9.2` (`kafka-1`, `kafka-2`, `kafka-3` chạy KRaft), `debezium/connect:2.7.3.Final`, và `app` (port `8080`).
+- **[`ci.yml`](.github/workflows/ci.yml) & [`cd.yml`](.github/workflows/cd.yml):**
+  - Khi push lên nhánh `main`, CI thực hiện build (`mvn package -DskipTests`), chạy `mvn test`, build và push Docker image lên Docker Hub theo `github.sha`.
+  - CD tự động copy `docker-compose.yaml` và `.env` (từ `APP_ENV_FILE` secret) lên server AWS EC2 qua SCP, pull image mới, kiểm tra health endpoint `http://localhost:8080/openapi.yaml` và **tự động rollback về `.last_good_tag`** nếu bản deploy mới không healthy.
 
 ---
 
@@ -331,54 +288,56 @@ sequenceDiagram
 
 ### 1. Yêu cầu môi trường
 - **Java Development Kit (JDK) 21** trở lên.
-- **Maven 3.9+** (hoặc dùng sẵn `./mvnw` kèm theo dự án).
-- **Docker** và **Docker Compose** đã cài đặt và đang chạy.
+- **Maven 3.9+**
+- **Docker** và **Docker Compose**.
 
-### 2. Khởi chạy bằng Docker Compose (Khuyên dùng - Nhanh nhất)
-Chỉ với 1 câu lệnh duy nhất, toàn bộ hệ thống (MySQL, Redis, Spring Boot Backend) sẽ được build và khởi động:
+### 2. Khởi chạy toàn bộ hạ tầng & ứng dụng bằng Docker Compose
+1. Tạo file `.env` ở thư mục gốc (hoặc cấu hình `src/main/resources/application.properties` cho môi trường local):
+   ```env
+   DB_PASSWORD=123456
+   IMAGE_TAG=latest
+   VNPAY_RETURN_URL=http://localhost:8080/api/payments/vnpay/callback
+   ```
+2. Khởi chạy toàn bộ dịch vụ:
+   ```bash
+   git clone https://github.com/ungvantri91/booking-film.git
+   cd booking-film
+   docker compose up -d --build
+   ```
+3. Đăng ký **Debezium MySQL Outbox Connector** một lần sau khi container `booking-film-debezium` sẵn sàng ở cổng `8083`:
+   ```bash
+   curl -i -X POST -H "Accept:application/json" -H "Content-Type:application/json" \
+     http://localhost:8083/connectors \
+     -d @debezium/register-mysql-outbox-connector.json
+   ```
+4. Sau khi khởi động xong:
+   - API Server & Swagger UI: `http://localhost:8080/swagger-ui/index.html`
+   - Elasticsearch: `http://localhost:9200`
+   - Debezium Connect API: `http://localhost:8083/connectors`
 
+### 3. Chạy Backend trực tiếp ở chế độ Local Development
 ```bash
-# 1. Clone dự án
-git clone https://github.com/ungvantri91/booking-film.git
-cd booking-film
-
-# 2. Khởi động toàn bộ dịch vụ
-docker compose up -d --build
-
-# 3. Theo dõi log khởi động của ứng dụng
-docker compose logs -f app
-```
-Sau khi khởi động thành công, hệ thống sẵn sàng phục vụ tại: `http://localhost:8080`.
-
-### 3. Khởi chạy ở chế độ Local Development (Chạy backend trực tiếp)
-```bash
-# 1. Khởi động nhanh MySQL và Redis qua Docker
-docker compose up -d mysql redis
+# 1. Dựng hạ tầng (MySQL, Redis, Elasticsearch, 3 Kafka brokers, Debezium)
+docker compose up -d mysql redis elasticsearch kafka-1 kafka-2 kafka-3 debezium
 
 # 2. Chạy ứng dụng Spring Boot
-./mvnw spring-boot:run
+mvn spring-boot:run
 ```
 
 ---
 
 ## 🛡 BẢO MẬT & BEST PRACTICES
 
-1. **Xác thực Không Trạng Thái (Stateless JWT):** Không lưu session trên server, dễ dàng scale ngang (horizontal scaling).
-2. **Nguyên tắc Đặc quyền Tối thiểu (Principle of Least Privilege):** 
-   - Phân quyền theo vai trò rõ ràng: `CUSTOMER` (đặt vé, thanh toán), `STAFF` (check-in vé, xem phòng), `ADMIN` (toàn quyền hệ thống).
-   - Docker container chạy dưới tài khoản non-root `spring`.
-3. **Mã hóa Một Chiều (One-way Hashing):** Toàn bộ mật khẩu người dùng được mã hóa bằng thuật toán `BCrypt` với salt ngẫu nhiên.
-4. **Bảo vệ Tính Toàn Vẹn Dữ Liệu Thanh Toán:** Kiểm tra và đối soát chữ ký số `HMAC-SHA512` hai chiều khi giao tiếp với cổng thanh toán VNPay, ngăn chặn hoàn toàn việc can thiệp thay đổi giá trị đơn hàng (Man-in-the-middle attack).
-5. **Chuẩn hóa Xử Lý Lỗi (Centralized Exception Handling):** Tích hợp [`GlobalExceptionHandler`](file:///d:/booking-film/src/main/java/com/example/booking_film/globalexceptionhandler/GlobalExceptionHandler.java) chặn toàn bộ ngoại lệ và trả về payload lỗi chuẩn, ngăn chặn rò rỉ stack trace ra môi trường bên ngoài.
-6. **Xử Lý Lũy Đẳng (Idempotency):** Áp dụng pattern *Idempotent Consumer* và *State Transition Guard* cho các giao dịch nhạy cảm (VNPay Callback, hủy vé, hoàn tiền), bảo vệ hệ thống tuyệt đối khỏi lỗi xử lý trùng lặp (Double-Processing) do network retry hoặc duplicate webhook events.
+1. **Xác thực Không Trạng Thái (Stateless JWT):** Ký token `HMAC-SHA512` qua Nimbus JOSE+JWT, phân quyền chặt chẽ theo `CUSTOMER`, `STAFF`, `ADMIN` trong [`SecurityConfig`](src/main/java/com/example/booking_film/config/SecurityConfig.java).
+2. **Non-root Container & Secrets Hygiene:** Image chạy bằng user `spring`, cấu hình nhạy cảm (`src/main/resources/application.properties`, `.env`) được tách khỏi Git và truyền qua environment / GitHub Secrets.
+3. **Mã hóa Mật khẩu & Chữ ký Thanh toán:** Mật khẩu hash bằng `BCrypt`, toàn bộ giao dịch VNPay kiểm tra chữ ký `HMAC-SHA512` hai chiều.
+4. **Chuẩn hóa Ngoại lệ:** [`GlobalExceptionHandler`](src/main/java/com/example/booking_film/globalexceptionhandler/GlobalExceptionHandler.java) xử lý tập trung, không làm lộ stack trace ra client.
+5. **Đảm Bảo Nhất Quán Dữ Liệu Phân Tán:** Kết hợp Redis Distributed Lock (giữ ghế), Idempotent State Guard (VNPay callback/hoàn tiền), và Transactional Outbox + Debezium + Non-Blocking Retry DLT (đồng bộ MySQL ↔ Elasticsearch).
 
 ---
 
 ## 👤 TÁC GIẢ & LIÊN HỆ
 - **Họ và tên:** Ung Văn Trí
 - **Email:** ungvantri91@gmail.com
-- **GitHub:** [@ungvantri](https://github.com/ungvantri)
-- **Dự án:** [Booking Film System](https://github.com/ungvantri/booking-film)
-
----
-*Dự án được xây dựng và duy trì với tiêu chuẩn kỹ thuật cao, sẵn sàng phục vụ thực tế.*
+- **GitHub:** [@ungvantri91](https://github.com/ungvantri91)
+- **Dự án:** [Booking Film System](https://github.com/ungvantri91/booking-film)
