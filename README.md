@@ -14,6 +14,9 @@
 [![GitHub Actions](https://img.shields.io/badge/CI%2FCD-GitHub%20Actions-2088FF.svg?style=flat-square&logo=githubactions)](https://github.com/features/actions)
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](LICENSE)
 
+[![Live Demo](http://ec2-16-179-11-232.ap-southeast-2.compute.amazonaws.com/)
+[![Swagger UI](http://ec2-16-179-11-232.ap-southeast-2.compute.amazonaws.com:8080/swagger-ui/index.html)
+
 <p align="center">
   <b>CineBook</b> là hệ thống Backend xây dựng bằng Java 21 &amp; Spring Boot 4.1.0, giải quyết các bài toán hệ thống phân tán thực tế: khóa ghế đồng thời bằng Redis, cập nhật ghế thời gian thực qua WebSocket/STOMP, tìm kiếm phim toàn văn tiếng Việt trên Elasticsearch, đồng bộ dữ liệu MySQL → Elasticsearch theo kiến trúc Transactional Outbox + Debezium CDC + cụm Kafka 3 Broker (KRaft) với Non-Blocking Retry, thanh toán VNPay HMAC-SHA512 và CI/CD tự động rollback lên AWS EC2.
 </p>
@@ -186,7 +189,7 @@ erDiagram
 ## 📡 TẬP LỆNH RESTFUL API
 
 > **📘 Tài liệu API (Swagger UI & OpenAPI 3.0.3):**
-> - **Swagger UI:** `http://localhost:8080/swagger-ui/index.html`
+> - **Swagger UI:** `http://ec2-16-179-11-232.ap-southeast-2.compute.amazonaws.com:8080/swagger-ui/index.html`
 > - **File đặc tả:** [`src/main/resources/static/openapi.yaml`](src/main/resources/static/openapi.yaml) (phục vụ tại `/openapi.yaml`)
 > - Khi thử các API cần xác thực trên Swagger UI, gọi `POST /api/auth/login` lấy `accessToken`, nhấn **Authorize** và dán vào `bearerAuth`.
 
@@ -339,5 +342,5 @@ mvn spring-boot:run
 ## 👤 TÁC GIẢ & LIÊN HỆ
 - **Họ và tên:** Ung Văn Trí
 - **Email:** ungvantri91@gmail.com
-- **GitHub:** [@ungvantri91](https://github.com/ungvantri91)
-- **Dự án:** [Booking Film System](https://github.com/ungvantri91/booking-film)
+- **GitHub:** [@ungvantri91](https://github.com/ungvantri)
+- **Dự án:** [Booking Film System](https://github.com/ungvantri/booking-film)
