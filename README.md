@@ -14,8 +14,8 @@
 [![GitHub Actions](https://img.shields.io/badge/CI%2FCD-GitHub%20Actions-2088FF.svg?style=flat-square&logo=githubactions)](https://github.com/features/actions)
 [![License](https://img.shields.io/badge/License-MIT-yellow.svg?style=flat-square)](LICENSE)
 
-[![Live Demo](http://ec2-16-179-11-232.ap-southeast-2.compute.amazonaws.com/)]
-[![Swagger UI](http://ec2-16-179-11-232.ap-southeast-2.compute.amazonaws.com:8080/swagger-ui/index.html)]
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-Website-brightgreen?style=for-the-badge)](http://ec2-16-179-11-232.ap-southeast-2.compute.amazonaws.com/)
+[![Swagger UI](https://img.shields.io/badge/API%20Docs-Swagger%20UI-85EA2D?style=for-the-badge&logo=swagger&logoColor=black)](http://ec2-16-179-11-232.ap-southeast-2.compute.amazonaws.com:8080/swagger-ui/index.html)
 
 <p align="center">
   <b>CineBook</b> là hệ thống Backend xây dựng bằng Java 21 &amp; Spring Boot 4.1.0, giải quyết các bài toán hệ thống phân tán thực tế: khóa ghế đồng thời bằng Redis, cập nhật ghế thời gian thực qua WebSocket/STOMP, tìm kiếm phim toàn văn tiếng Việt trên Elasticsearch, đồng bộ dữ liệu MySQL → Elasticsearch theo kiến trúc Transactional Outbox + Debezium CDC + cụm Kafka 3 Broker (KRaft) với Non-Blocking Retry, thanh toán VNPay HMAC-SHA512 và CI/CD tự động rollback lên AWS EC2.
